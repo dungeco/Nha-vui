@@ -116,7 +116,7 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'nha_vui_online_v1';
+      const STORAGE_KEY = 'nha_vui_prod_clean_v1';
       let deferredInstallPrompt = null;
 
       // Register Service Worker for official PWA installation
@@ -295,235 +295,11 @@
             leadMinutes: 30
           },
           dismissedReminders: {},
-          members: [
-            {
-              id: 'dad',
-              name: 'Bố',
-              ageTag: '44 tuổi',
-              role: 'parent',
-              roleLabel: 'Quản trị • Phụ huynh',
-              phone: '0912345678',
-              pin: '1111',
-              avatar: '👨🏻‍💼',
-              statusId: 'work',
-              color: 'sky',
-              stars: 120,
-              totalEarned: 165,
-              streak: 8
-            },
-            {
-              id: 'mom',
-              name: 'Mẹ',
-              ageTag: '42 tuổi',
-              role: 'parent',
-              roleLabel: 'Quản trị • Phụ huynh',
-              phone: '0987654321',
-              pin: '2222',
-              avatar: '👩🏻‍💼',
-              statusId: 'focus',
-              color: 'rose',
-              stars: 135,
-              totalEarned: 180,
-              streak: 9
-            },
-            {
-              id: 'child1',
-              name: 'Con lớn',
-              ageTag: '19 tuổi • ĐH',
-              role: 'child',
-              roleLabel: 'Thành viên • 19t',
-              phone: '0901112222',
-              pin: '3333',
-              avatar: '🧑🏻‍🎓',
-              statusId: 'study',
-              color: 'indigo',
-              stars: 95,
-              totalEarned: 145,
-              streak: 6
-            },
-            {
-              id: 'child2',
-              name: 'Con nhỏ',
-              ageTag: '16 tuổi • THPT',
-              role: 'child',
-              roleLabel: 'Thành viên • 16t',
-              phone: '0903334444',
-              pin: '4444',
-              avatar: '👩🏻‍🎓',
-              statusId: 'sport',
-              color: 'emerald',
-              stars: 75,
-              totalEarned: 110,
-              streak: 5
-            }
-          ],
-          tasks: [
-            {
-              id: 't1',
-              icon: '💻',
-              title: 'Hoàn thành 1 đề IELTS Reading & tổng hợp từ vựng',
-              assigneeId: 'child1',
-              createdBy: 'mom',
-              dueDate: today,
-              stars: 20,
-              repeat: 'Hằng ngày',
-              remindTime: '20:00',
-              category: 'Học tập',
-              status: 'pending_approval',
-              completedAt: null
-            },
-            {
-              id: 't2',
-              icon: '📖',
-              title: 'Ôn chuyên đề Toán hàm số & nộp bài tập trên lớp',
-              assigneeId: 'child2',
-              createdBy: 'dad',
-              dueDate: today,
-              stars: 15,
-              repeat: 'Hằng ngày',
-              remindTime: '19:30',
-              category: 'Học tập',
-              status: 'todo',
-              completedAt: null
-            },
-            {
-              id: 't3',
-              icon: '🍽️',
-              title: 'Phụ chuẩn bị bữa tối & dọn khu bếp gọn gàng',
-              assigneeId: 'child1',
-              createdBy: 'mom',
-              dueDate: today,
-              stars: 10,
-              repeat: 'Một lần',
-              remindTime: '18:00',
-              category: 'Việc nhà',
-              status: 'todo',
-              completedAt: null
-            },
-            {
-              id: 't4',
-              icon: '🏃',
-              title: 'Chạy bộ / tập thể lực 40 phút ngoài trời',
-              assigneeId: 'child2',
-              createdBy: 'dad',
-              dueDate: today,
-              stars: 15,
-              repeat: 'Hằng ngày',
-              remindTime: '17:00',
-              category: 'Sức khỏe',
-              status: 'done',
-              completedAt: today
-            },
-            {
-              id: 't5',
-              icon: '💳',
-              title: 'Tổng kết chi tiêu tháng & kiểm tra hóa đơn điện nước',
-              assigneeId: 'dad',
-              createdBy: 'dad',
-              dueDate: tomorrow,
-              stars: 15,
-              repeat: 'Hằng tuần',
-              remindTime: '20:30',
-              category: 'Gia đình',
-              status: 'todo',
-              completedAt: null
-            },
-            {
-              id: 't6',
-              icon: '🪴',
-              title: 'Chăm sóc cây ban công & sắp xếp lại tủ giày',
-              assigneeId: 'child1',
-              createdBy: 'mom',
-              dueDate: today,
-              stars: 10,
-              repeat: 'Hằng tuần',
-              remindTime: '',
-              category: 'Việc nhà',
-              status: 'done',
-              completedAt: today
-            }
-          ],
-          events: [
-            {
-              id: 'e1',
-              title: 'Tập cầu lông / thể thao gia đình tại sân quận',
-              date: today,
-              time: '17:45',
-              category: 'Thể thao',
-              memberIds: ['dad', 'mom', 'child1', 'child2'],
-              note: 'Mang vợt và nước uống điện giải',
-              remindMinutes: 30
-            },
-            {
-              id: 'e2',
-              title: 'Ăn tối & trao đổi kế hoạch học kỳ / tài chính tuần',
-              date: today,
-              time: '19:45',
-              category: 'Gia đình',
-              memberIds: ['dad', 'mom', 'child1', 'child2'],
-              note: 'Rà soát lịch thi giữa kỳ và kế hoạch cuối tuần',
-              remindMinutes: 15
-            },
-            {
-              id: 'e3',
-              title: 'Lớp luyện thi IELTS Speaking 1-1 online',
-              date: tomorrow,
-              time: '19:30',
-              category: 'Học tập',
-              memberIds: ['child1'],
-              note: 'Kiểm tra micro & chuẩn bị topic Cue Card',
-              remindMinutes: 30
-            },
-            {
-              id: 'e4',
-              title: 'Khám sức khỏe định kỳ & kiểm tra mắt cho 2 con',
-              date: dayAfter,
-              time: '08:30',
-              category: 'Sức khỏe',
-              memberIds: ['mom', 'child1', 'child2'],
-              note: 'Mang theo sổ khám và thẻ BHYT',
-              remindMinutes: 60
-            }
-          ],
+          members: [],
+          tasks: [],
+          events: [],
           hotlines: DEFAULT_HOTLINES.map(h => ({ ...h })),
-          vaultItems: [
-            {
-              id: 'v1',
-              icon: '📶',
-              title: 'Wi-Fi Gia Đình (Mesh 5GHz)',
-              value: 'NhaVui_5G / MK: giadinh2026#',
-              category: 'Tiện ích nhà',
-              sensitive: true,
-              visibility: 'all'
-            },
-            {
-              id: 'v2',
-              icon: '🔑',
-              title: 'Mã khóa cửa thông minh & thẻ gửi xe',
-              value: 'Cửa chính: 258099# • Hầm B1 - Ô C14',
-              category: 'An ninh',
-              sensitive: true,
-              visibility: 'all'
-            },
-            {
-              id: 'v3',
-              icon: '🏥',
-              title: 'Hồ sơ Y tế nhanh & Bác sĩ gia đình',
-              value: 'BS Minh: 0911 223 344 • Bảo hiểm sức khỏe: Gói Gia Đình',
-              category: 'Y tế',
-              sensitive: false,
-              visibility: 'all'
-            },
-            {
-              id: 'v4',
-              icon: '💳',
-              title: 'Lịch thanh toán học phí & dịch vụ định kỳ',
-              value: 'Học phí ĐH/THPT: ngày 05 • Điện nước & Internet: ngày 15',
-              category: 'Tài chính',
-              sensitive: true,
-              visibility: 'parents'
-            }
-          ],
+          vaultItems: [],
           rewards: [
             { id: 'r1', title: 'Gói Spotify / YouTube Premium 1 tháng', cost: 45, icon: '🎧', category: 'Công nghệ & Sub', desc: 'Gia hạn gói nghe nhạc / học tập không quảng cáo' },
             { id: 'r2', title: 'Voucher Cafe / Trà sữa học bài cuối tuần', cost: 30, icon: '☕', category: 'Ẩm thực', desc: 'Tự chọn quán cafe yêu thích cùng bạn bè' },
@@ -536,83 +312,11 @@
             { id: 'r9', title: 'Chuyến đi dã ngoại / Camping cuối tuần', cost: 100, icon: '✈️', category: 'Trải nghiệm', desc: 'Lên lịch chuyến đi ngắn ngày ngoại ô cùng gia đình' },
             { id: 'r10', title: 'Quỹ nâng cấp đồ thể thao / giày chạy bộ', cost: 110, icon: '👟', category: 'Trải nghiệm', desc: 'Khuyến khích duy trì thói quen rèn luyện thể lực' }
           ],
-          rewardProposals: [
-            {
-              id: 'pr1',
-              memberId: 'child1',
-              title: 'Tài trợ khóa học ngắn thiết kế UI/UX hoặc AI cơ bản',
-              icon: '💻',
-              category: 'Học tập & Sách',
-              suggestedCost: 90,
-              reason: 'Phục vụ môn đồ án học kỳ này và nâng kỹ năng thực tế',
-              status: 'pending',
-              time: '10:30'
-            }
-          ],
-          redemptions: [
-            {
-              id: 'rd1',
-              rewardId: 'r2',
-              rewardTitle: 'Voucher Cafe / Trà sữa học bài cuối tuần',
-              rewardIcon: '☕',
-              memberId: 'child2',
-              cost: 30,
-              status: 'pending',
-              time: '11:20'
-            }
-          ],
-          praises: [
-            {
-              id: 'p1',
-              fromId: 'mom',
-              toId: 'child2',
-              stars: 15,
-              tag: 'Kỷ luật',
-              note: 'Rất chủ động duy trì lịch chạy bộ và tự giác ôn bài không cần nhắc.',
-              time: '07:45'
-            },
-            {
-              id: 'p2',
-              fromId: 'dad',
-              toId: 'child1',
-              stars: 15,
-              tag: 'Trách nhiệm',
-              note: 'Cảm ơn con đã chủ động sửa Wi-Fi và hỗ trợ em bài tập Tiếng Anh.',
-              time: '08:15'
-            }
-          ],
-          messages: [
-            {
-              id: 'm1',
-              senderId: 'mom',
-              type: 'text',
-              text: 'Chiều nay 17:45 cả nhà giữ lịch đánh cầu lông nhé, ai về muộn báo sớm trong nhóm.',
-              time: '08:05',
-              reactions: { '❤️': ['dad', 'child1'], '👏': ['child2'] }
-            },
-            {
-              id: 'm2',
-              senderId: 'child1',
-              type: 'system',
-              text: 'Con lớn đã báo xong "Hoàn thành 1 đề IELTS Reading & tổng hợp từ vựng" (+20 điểm) — chờ Bố/Mẹ xác nhận.',
-              time: '11:15',
-              reactions: { '👏': ['mom'] }
-            },
-            {
-              id: 'm3',
-              senderId: 'dad',
-              type: 'text',
-              text: 'Tốt lắm, tối về bố duyệt điểm và trao đổi thêm kế hoạch cuối tuần luôn.',
-              time: '11:18',
-              reactions: { '❤️': ['child1'] }
-            }
-          ],
-          unreadChatByMember: {
-            dad: 0,
-            mom: 0,
-            child1: 0,
-            child2: 1
-          }
+          rewardProposals: [],
+          redemptions: [],
+          praises: [],
+          messages: [],
+          unreadChatByMember: {}
         };
       }
 
@@ -623,7 +327,7 @@
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.members) && parsed.members.length >= 1) {
+            if (parsed && Array.isArray(parsed.members)) {
               if (!Array.isArray(parsed.vaultItems)) parsed.vaultItems = createDefaultState().vaultItems;
               if (!Array.isArray(parsed.hotlines) || parsed.hotlines.length === 0) parsed.hotlines = DEFAULT_HOTLINES.map(h => ({ ...h }));
               if (!Array.isArray(parsed.rewardProposals)) parsed.rewardProposals = [];
@@ -692,7 +396,7 @@
 
       function applySharedPayload(remote) {
         if (!remote || typeof remote !== 'object') return false;
-        if (!Array.isArray(remote.members) || remote.members.length === 0) return false;
+        if (!Array.isArray(remote.members)) return false;
         SHARED_SYNC_KEYS.forEach(k => {
           if (remote[k] !== undefined) state[k] = remote[k];
         });
@@ -912,7 +616,7 @@
       }
 
       function getMember(id) {
-        return state.members.find(m => m.id === id) || state.members[0];
+        return state.members.find(m => m.id === id) || state.members[0] || { id: '', name: 'Thành viên', role: 'child', avatar: '👤', color: 'sky', stars: 0, totalEarned: 0, streak: 0, statusId: 'happy', phone: '', pin: '0000' };
       }
 
       function getCurrentUser() {
@@ -1372,51 +1076,11 @@
                     </button>
                   </form>
 
-                  ${!state.hideQuickLogin ? `
-                    <div class="mt-5 pt-4 border-t border-slate-100">
-                      <div class="flex items-center justify-between mb-2.5">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Truy cập nhanh (${state.members.length} thành viên)</span>
-                        <button type="button" id="btn-hide-quick-login" class="text-[10px] font-semibold text-slate-400 hover:text-rose-600">Ẩn danh sách</button>
-                      </div>
-                      <div class="grid grid-cols-2 gap-2">
-                        ${state.members.map(m => {
-                          const c = getColorClasses(m.color);
-                          const st = getStatusObj(m.statusId);
-                          return `
-                            <button
-                              type="button"
-                              data-quick-login="${m.id}"
-                              class="flex items-center gap-2 p-2.5 rounded-2xl border border-slate-200/80 hover:border-rose-300 hover:bg-orange-50/40 transition text-left"
-                            >
-                              <div class="relative shrink-0">
-                                <span class="w-9 h-9 rounded-xl ${c.bg} border ${c.border} flex items-center justify-center text-lg">${m.avatar}</span>
-                                <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${st.dot} ring-2 ring-white"></span>
-                              </div>
-                              <div class="min-w-0">
-                                <div class="flex items-center gap-1">
-                                  <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(m.name)}</span>
-                                  <span class="text-[9px] font-semibold text-slate-400 shrink-0">${escapeHtml(m.ageTag || '')}</span>
-                                </div>
-                                <div class="text-[10px] font-medium text-slate-500 tabular-nums truncate">${formatPhonePretty(m.phone)}</div>
-                                <div class="flex items-center gap-1 mt-0.5">
-                                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded ${m.role === 'parent' ? 'bg-gradient-to-r from-orange-500 to-rose-500 text-white' : 'bg-violet-100 text-violet-700'}">
-                                    ${m.role === 'parent' ? 'Phụ huynh' : 'Thành viên'}
-                                  </span>
-                                  ${state.requirePin ? `<span class="text-[9px] font-mono text-slate-400">${escapeHtml(m.pin)}</span>` : ''}
-                                </div>
-                              </div>
-                            </button>
-                          `;
-                        }).join('')}
-                      </div>
+                  ${state.members.length === 0 ? `
+                    <div class="mt-4 p-3 rounded-2xl bg-orange-50/80 border border-orange-200/80 text-xs text-orange-900 text-center">
+                      Chưa có thành viên nào. Hãy chuyển sang tab <strong>Đăng ký TV</strong> (mã mời <strong class="font-mono">${escapeHtml(state.inviteCode)}</strong>) hoặc <strong>Tạo Nhà mới</strong> để bắt đầu!
                     </div>
-                  ` : `
-                    <div class="mt-4 pt-3 border-t border-slate-100 text-center">
-                      <button type="button" id="btn-show-quick-login" class="text-xs font-semibold text-slate-400 hover:text-rose-600">
-                        Hiện danh sách truy cập nhanh
-                      </button>
-                    </div>
-                  `}
+                  ` : ''}
                 ` : ''}
 
                 ${mode === 'register' ? `
@@ -1603,24 +1267,6 @@
           });
         });
 
-        const hideQl = document.getElementById('btn-hide-quick-login');
-        if (hideQl) {
-          hideQl.addEventListener('click', () => {
-            state.hideQuickLogin = true;
-            saveState();
-            render();
-          });
-        }
-
-        const showQl = document.getElementById('btn-show-quick-login');
-        if (showQl) {
-          showQl.addEventListener('click', () => {
-            state.hideQuickLogin = false;
-            saveState();
-            render();
-          });
-        }
-
         const regForm = document.getElementById('register-member-form');
         if (regForm) {
           regForm.addEventListener('submit', e => {
@@ -1667,9 +1313,9 @@
               avatar: role === 'parent' ? '👨🏻‍💼' : '🧑🏻‍🎓',
               statusId: 'happy',
               color: palette[state.members.length % palette.length],
-              stars: 20,
-              totalEarned: 20,
-              streak: 1
+              stars: 0,
+              totalEarned: 0,
+              streak: 0
             };
             state.members.push(newMember);
             state.unreadChatByMember[newMember.id] = 0;
@@ -1721,9 +1367,9 @@
               avatar: '👨🏻‍💼',
               statusId: 'happy',
               color: 'sky',
-              stars: 50,
-              totalEarned: 50,
-              streak: 1
+              stars: 0,
+              totalEarned: 0,
+              streak: 0
             }];
             if (cleanStart) {
               fresh.tasks = [];
@@ -1750,11 +1396,7 @@
           });
         }
 
-        document.querySelectorAll('[data-quick-login]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            loginAs(btn.getAttribute('data-quick-login'));
-          });
-        });
+
       }
 
       function loginAs(memberId) {
@@ -2480,7 +2122,7 @@
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              ${visibleItems.map(item => {
+              ${visibleItems.length === 0 ? `<div class="sm:col-span-2 bg-white rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">Chưa có thông tin nội bộ nào. Bố/Mẹ có thể bấm "Thêm thông tin" để lưu Wi-Fi, mã cửa, hồ sơ y tế...</div>` : visibleItems.map(item => {
                 const isRevealed = !item.sensitive || !!state.revealedVaultIds[item.id];
                 return `
                   <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-2.5">
@@ -2753,7 +2395,7 @@
 
         const totalFamilyPoints = state.members.reduce((acc, m) => acc + m.totalEarned, 0);
         const totalDoneTasks = state.tasks.filter(t => t.status === 'done').length;
-        const maxStreak = Math.max(...state.members.map(m => m.streak));
+        const maxStreak = Math.max(0, ...state.members.map(m => m.streak));
 
         return `
           <div class="space-y-5 animate-fade-up">
@@ -2898,7 +2540,7 @@
 
             <!-- Messages -->
             <div id="chat-messages-box" class="flex-1 overflow-y-auto p-4 space-y-3 chat-scroll bg-slate-50/40">
-              ${state.messages.map(msg => {
+              ${state.messages.length === 0 ? `<div class="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400 py-10"><div class="text-2xl mb-1">💬</div><div>Phòng chat nội bộ đã sẵn sàng — hãy gửi lời chào đầu tiên cho cả nhà!</div></div>` : state.messages.map(msg => {
                 const sender = getMember(msg.senderId);
                 const isMine = msg.senderId === user.id;
 
@@ -4839,12 +4481,8 @@
                   <button type="button" id="btn-regen-invite" class="px-2.5 py-1.5 rounded-lg bg-white border border-orange-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition">Đổi mã</button>
                 </div>
               </div>
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <input id="edit-family-name" value="${escapeHtml(state.familyName || 'Nhà Vui')}" placeholder="Tên gia đình" class="px-2.5 py-1.5 rounded-xl border border-orange-200 bg-white text-xs font-bold outline-none" />
-                <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-orange-200 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                  <input id="toggle-hide-ql" type="checkbox" ${state.hideQuickLogin ? 'checked' : ''} class="rounded text-rose-500" />
-                  <span>Ẩn chọn nhanh</span>
-                </label>
+              <div class="pt-1">
+                <input id="edit-family-name" value="${escapeHtml(state.familyName || 'Nhà Vui')}" placeholder="Tên gia đình" class="w-full px-3 py-1.5 rounded-xl border border-orange-200 bg-white text-xs font-bold outline-none" />
               </div>
             </div>
 
@@ -4885,7 +4523,7 @@
             </div>
 
             <div class="pt-2 flex items-center justify-between gap-2">
-              <button type="button" id="btn-reset-demo" class="text-xs font-semibold text-rose-600 hover:underline">Khôi phục mẫu</button>
+              <button type="button" id="btn-reset-demo" class="text-xs font-semibold text-rose-600 hover:underline">Đặt lại dữ liệu về 0</button>
               <div class="flex gap-2">
                 <button type="button" id="modal-cancel" class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">Hủy</button>
                 <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-semibold">Lưu cài đặt</button>
@@ -4942,7 +4580,7 @@
             reader.onload = ev => {
               try {
                 const parsed = JSON.parse(ev.target.result);
-                if (parsed && Array.isArray(parsed.members) && parsed.members.length >= 1) {
+                if (parsed && Array.isArray(parsed.members)) {
                   state = parsed;
                   saveState();
                   closeModal();
@@ -4959,12 +4597,22 @@
           };
 
           document.getElementById('btn-reset-demo').onclick = () => {
-            const currentId = state.currentUserId;
+            const cur = getCurrentUser();
+            const keepCloud = state.cloudConfig;
+            const keepFam = state.familyName;
+            const keepInv = state.inviteCode;
             state = createDefaultState();
-            state.currentUserId = currentId;
+            state.cloudConfig = keepCloud;
+            state.familyName = keepFam;
+            state.inviteCode = keepInv;
+            if (cur) {
+              state.members = [{ ...cur, stars: 0, totalEarned: 0, streak: 0 }];
+              state.currentUserId = cur.id;
+              state.achievementMemberId = cur.id;
+            }
             saveState();
             closeModal();
-            showToast('Đã khôi phục dữ liệu mẫu!', 'info');
+            showToast('Đã đặt lại toàn bộ dữ liệu về 0!', 'info');
             render();
           };
 
@@ -4985,8 +4633,7 @@
             state.requirePin = document.getElementById('toggle-require-pin').checked;
             const famInp = document.getElementById('edit-family-name');
             if (famInp && famInp.value.trim()) state.familyName = famInp.value.trim();
-            const hideQlInp = document.getElementById('toggle-hide-ql');
-            if (hideQlInp) state.hideQuickLogin = hideQlInp.checked;
+
             state.members.forEach(m => {
               m.name = document.querySelector(`[data-edit-name="${m.id}"]`).value.trim() || m.name;
               m.phone = normalizePhone(document.querySelector(`[data-edit-phone="${m.id}"]`).value);
