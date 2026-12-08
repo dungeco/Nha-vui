@@ -15,7 +15,6 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
     :root {
@@ -381,21 +380,6 @@
         return String(rawUrl || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
       }
 
-      function getSupabaseClient(cfg) {
-        if (!cfg || !window.supabase || typeof window.supabase.createClient !== 'function') return null;
-        const projUrl = getSupabaseProjectUrl(cfg.dbUrl);
-        const key = String(cfg.authSecret || '').trim();
-        if (!projUrl.startsWith('https://') || !key) return null;
-        if (supabaseClientCache.client && supabaseClientCache.url === projUrl && supabaseClientCache.key === key) {
-          return supabaseClientCache.client;
-        }
-        const client = window.supabase.createClient(projUrl, key, {
-          auth: { persistSession: false, autoRefreshToken: false }
-        });
-        supabaseClientCache = { url: projUrl, key, client };
-        return client;
-      }
-
       function buildSupabaseHeaders(key, extra) {
         const k = String(key || '').trim();
         const headers = Object.assign({ 'apikey': k }, extra || {});
@@ -450,22 +434,16 @@
               payload: extractSharedPayload(),
               updated_at: state.updatedAt || Date.now()
             };
-            const sb = getSupabaseClient(state.cloudConfig);
-            if (sb) {
-              const { error } = await sb.from('nha_vui_rooms').upsert(row, { onConflict: 'room_key' });
-              if (error) throw new Error(error.message || JSON.stringify(error));
-            } else {
-              const key = String(state.cloudConfig.authSecret || '').trim();
-              const res = await fetch(`${url}?on_conflict=room_key`, {
-                method: 'POST',
-                headers: buildSupabaseHeaders(key, {
-                  'Content-Type': 'application/json',
-                  'Prefer': 'resolution=merge-duplicates,return=minimal'
-                }),
-                body: JSON.stringify(row)
-              });
-              if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
-            }
+            const key = String(state.cloudConfig.authSecret || '').trim();
+            const res = await fetch(`${url}?on_conflict=room_key`, {
+              method: 'POST',
+              headers: buildSupabaseHeaders(key, {
+                'Content-Type': 'application/json',
+                'Prefer': 'resolution=merge-duplicates,return=minimal'
+              }),
+              body: JSON.stringify(row)
+            });
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 160) : ''}`); }
             cloudRemoteMembersCount = state.members.length;
           } else {
             const res = await fetch(url, {
@@ -501,30 +479,16 @@
           let remote = null;
           if (isSupabaseConfig(state.cloudConfig)) {
             const room = normalizeRoomKey(state.cloudConfig);
-            const sb = getSupabaseClient(state.cloudConfig);
-            if (sb) {
-              const { data, error } = await sb
-                .from('nha_vui_rooms')
-                .select('room_key,payload,updated_at')
-                .eq('room_key', room)
-                .maybeSingle();
-              if (error) throw new Error(error.message || JSON.stringify(error));
-              if (data && data.payload) {
-                remote = data.payload;
-                if (data.updated_at && !remote.updatedAt) remote.updatedAt = Number(data.updated_at);
-              }
-            } else {
-              const key = String(state.cloudConfig.authSecret || '').trim();
-              const res = await fetch(`${url}?room_key=eq.${encodeURIComponent(room)}&select=room_key,payload,updated_at`, {
-                method: 'GET',
-                headers: buildSupabaseHeaders(key, { 'Accept': 'application/json' })
-              });
-              if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
-              const rows = await res.json();
-              if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
-                remote = rows[0].payload;
-                if (rows[0].updated_at && !remote.updatedAt) remote.updatedAt = Number(rows[0].updated_at);
-              }
+            const key = String(state.cloudConfig.authSecret || '').trim();
+            const res = await fetch(`${url}?room_key=eq.${encodeURIComponent(room)}&select=room_key,payload,updated_at`, {
+              method: 'GET',
+              headers: buildSupabaseHeaders(key, { 'Accept': 'application/json' })
+            });
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 160) : ''}`); }
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
+              remote = rows[0].payload;
+              if (rows[0].updated_at && !remote.updatedAt) remote.updatedAt = Number(rows[0].updated_at);
             }
           } else {
             const res = await fetch(url, { method: 'GET' });
@@ -571,9 +535,14 @@
             return true;
           }
         } catch (err) {
+          const prevErr = cloudLastError;
           cloudSyncStatus = 'error';
           cloudLastError = err && err.message ? err.message : 'Không thể kết nối Cloud';
           updateCloudBadgeDom();
+          if (!state.currentUserId && prevErr !== cloudLastError) {
+            const modalOpen = document.getElementById('modal-root') && !document.getElementById('modal-root').classList.contains('hidden');
+            if (!modalOpen) render();
+          }
           return false;
         }
       }
@@ -1059,7 +1028,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h1 class="text-xl font-black tracking-tight">${escapeHtml(famName)}</h1>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.3</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.4</span>
                       </div>
                       <p class="text-xs text-white/90">Gia đình hạnh phúc • Thông minh mỗi ngày</p>
                     </div>
@@ -1142,13 +1111,17 @@
                     </button>
                   </form>
 
-                  ${state.members.length === 0 ? `
+                  ${cloudSyncStatus === 'error' ? `
+                    <div class="mt-4 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 text-center leading-relaxed">
+                      <strong>⚠️ Lỗi đồng bộ Cloud:</strong> ${escapeHtml(cloudLastError || 'Không kết nối được Supabase')}
+                    </div>
+                  ` : state.members.length === 0 ? `
                     <div class="mt-4 p-3 rounded-2xl bg-orange-50/80 border border-orange-200/80 text-xs text-orange-900 text-center">
                       ${cloudSyncStatus === 'syncing' ? '🔄 Đang đồng bộ tài khoản gia đình từ Cloud...' : `Chưa có thành viên nào. Hãy chuyển sang tab <strong>Đăng ký TV</strong> (mã mời <strong class="font-mono">${escapeHtml(state.inviteCode)}</strong>) hoặc <strong>Tạo Nhà mới</strong> để bắt đầu!`}
                     </div>
                   ` : `
                     <div class="mt-4 p-2.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-800 text-center font-medium">
-                      ✓ Đã đồng bộ <strong>${state.members.length} thành viên</strong> của ${escapeHtml(famName)} từ Cloud • Nhập SĐT & PIN để đăng nhập
+                      ✓ Đã đồng bộ <strong>${state.members.length} thành viên</strong> của ${escapeHtml(famName)} • Nhập SĐT & PIN để đăng nhập
                     </div>
                   `}
                 ` : ''}
@@ -1261,9 +1234,9 @@
             </div>
 
             <div class="mt-4 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">
-              <button type="button" id="btn-login-cloud" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-rose-300 font-bold text-slate-700 shadow-sm transition">
-                <span class="w-2 h-2 rounded-full ${state.cloudConfig && state.cloudConfig.enabled ? 'bg-emerald-500' : 'bg-amber-400'}"></span>
-                <span>${state.cloudConfig && state.cloudConfig.enabled ? 'Đã kết nối Online (Cloud)' : 'Kết nối đồng bộ Online'}</span>
+              <button type="button" id="btn-login-cloud" data-cloud-status-pill="1" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-rose-300 font-bold text-slate-700 shadow-sm transition">
+                <span class="w-2 h-2 rounded-full ${cloudSyncStatus === 'error' ? 'bg-rose-500' : (state.cloudConfig && state.cloudConfig.enabled ? 'bg-emerald-500' : 'bg-amber-400')}"></span>
+                <span>${cloudSyncStatus === 'error' ? 'Lỗi Cloud (bấm xem)' : (state.cloudConfig && state.cloudConfig.enabled ? 'Online (Cloud)' : 'Kết nối Online')}</span>
               </button>
               <span class="inline-flex items-center gap-1"><i data-lucide="smartphone" class="w-3.5 h-3.5 text-rose-500"></i> Cài làm App (PWA)</span>
             </div>
@@ -1339,8 +1312,12 @@
 
         const regForm = document.getElementById('register-member-form');
         if (regForm) {
-          regForm.addEventListener('submit', e => {
+          regForm.addEventListener('submit', async e => {
             e.preventDefault();
+            // Always pull latest family members from Cloud before registering so devices merge cleanly
+            if (state.cloudConfig && state.cloudConfig.enabled) {
+              await pullFromCloud(true, true);
+            }
             const errEl = document.getElementById('reg-error');
             const code = (document.getElementById('reg-code').value || '').trim().toUpperCase();
             const role = document.getElementById('reg-role').value;
@@ -1516,8 +1493,8 @@
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
                     <span class="font-bold text-sm text-slate-900 truncate">${escapeHtml(user.name)}</span>
-                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md ${user.role === 'parent' ? 'bg-gradient-to-r from-orange-500 to-rose-500 text-white' : 'bg-violet-100 text-violet-800'}">
-                      ${user.role === 'parent' ? 'Phụ huynh' : escapeHtml(user.ageTag || 'Thành viên')}
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${user.role === 'parent' ? 'bg-gradient-to-r from-orange-500 to-rose-500 text-white' : 'bg-violet-100 text-violet-800'}">
+                      ${user.role === 'parent' ? 'Phụ huynh' : escapeHtml(user.ageTag || 'TV')}
                     </span>
                   </div>
                   <div class="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
