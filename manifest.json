@@ -1,0 +1,19 @@
+{
+  "name": "Nhà Vui — Gia Đình Hạnh Phúc",
+  "short_name": "Nhà Vui",
+  "description": "Ứng dụng quản lý gia đình nội bộ online: mục tiêu, lịch trình, quyền lợi, bảo mật, SOS và phòng chat riêng tư.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#fffaf5",
+  "theme_color": "#f97316",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
