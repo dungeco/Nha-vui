@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nha-vui-pwa-v3';
+const CACHE_NAME = 'nha-vui-pwa-v4';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -17,8 +17,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = event.request.url;
   if (url.includes('supabase.co') || url.includes('firebasedatabase.app')) return;
+  const isHtml = event.request.mode === 'navigate' || url.endsWith('.html') || url.endsWith('/');
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, isHtml ? { cache: 'no-store' } : undefined)
       .then((res) => {
         if (res && res.status === 200 && url.startsWith(self.location.origin)) {
           const clone = res.clone();

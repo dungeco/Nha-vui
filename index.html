@@ -116,13 +116,15 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'nha_vui_prod_clean_v1';
+      const STORAGE_KEY = 'nha_vui_prod_v1_1';
       let deferredInstallPrompt = null;
 
-      // Register Service Worker for official PWA installation
+      // Register & auto-update Service Worker for official PWA installation
       if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
+          navigator.serviceWorker.register('./sw.js').then(reg => {
+            if (reg && typeof reg.update === 'function') reg.update();
+          }).catch(() => {});
         });
       }
 
@@ -268,7 +270,7 @@
           inviteCode: 'NV-2026',
           authMode: 'login', // 'login' | 'register' | 'setup_family'
           hideQuickLogin: false,
-          updatedAt: Date.now(),
+          updatedAt: 0,
           cloudConfig: {
             enabled: true,
             provider: 'supabase',
@@ -338,7 +340,7 @@
               if (!parsed.inviteCode) parsed.inviteCode = 'NV-2026';
               if (!parsed.authMode) parsed.authMode = 'login';
               if (typeof parsed.hideQuickLogin !== 'boolean') parsed.hideQuickLogin = false;
-              if (!parsed.updatedAt) parsed.updatedAt = Date.now();
+              if (typeof parsed.updatedAt !== 'number') parsed.updatedAt = 0;
               if (!parsed.cloudConfig || !parsed.cloudConfig.dbUrl) parsed.cloudConfig = { enabled: true, provider: 'supabase', dbUrl: 'https://vbxjyswmmtlgibizeugt.supabase.co/rest/v1', authSecret: 'sb_publishable_Dx03TkLuXZ6JdUsaPldXPA_IcQ5Pb8U', roomKey: parsed.inviteCode || 'NV-2026', lastSyncAt: null };
               if (!parsed.reminderSettings) parsed.reminderSettings = { enabled: true, sound: true, leadMinutes: 30 };
               if (!parsed.dismissedReminders) parsed.dismissedReminders = {};
@@ -403,8 +405,9 @@
         return true;
       }
 
-      async function pushToCloud() {
+      async function pushToCloud(forcePush = false) {
         if (isPullingFromCloud || !state.cloudConfig || !state.cloudConfig.enabled) return;
+        if (!forcePush && (!state.members || state.members.length === 0)) return;
         const url = buildCloudEndpoint(state.cloudConfig);
         if (!url) return;
         try {
@@ -480,7 +483,7 @@
             remote = await res.json();
           }
 
-          if (remote && remote.updatedAt && remote.updatedAt > (state.updatedAt || 0)) {
+          if (remote && ((remote.updatedAt && remote.updatedAt > (state.updatedAt || 0)) || (state.members.length === 0 && Array.isArray(remote.members) && remote.members.length > 0))) {
             isPullingFromCloud = true;
             const applied = applySharedPayload(remote);
             state.cloudConfig.lastSyncAt = formatTimeNow();
@@ -495,7 +498,11 @@
             }
             return true;
           } else if (!remote) {
-            await pushToCloud();
+            if (state.members && state.members.length > 0) await pushToCloud();
+            else {
+              cloudSyncStatus = 'online';
+              updateCloudBadgeDom();
+            }
             return true;
           } else {
             state.cloudConfig.lastSyncAt = formatTimeNow();
@@ -993,7 +1000,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h1 class="text-xl font-black tracking-tight">${escapeHtml(famName)}</h1>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.0</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.1</span>
                       </div>
                       <p class="text-xs text-white/90">Gia đình hạnh phúc • Thông minh mỗi ngày</p>
                     </div>
@@ -1078,9 +1085,13 @@
 
                   ${state.members.length === 0 ? `
                     <div class="mt-4 p-3 rounded-2xl bg-orange-50/80 border border-orange-200/80 text-xs text-orange-900 text-center">
-                      Chưa có thành viên nào. Hãy chuyển sang tab <strong>Đăng ký TV</strong> (mã mời <strong class="font-mono">${escapeHtml(state.inviteCode)}</strong>) hoặc <strong>Tạo Nhà mới</strong> để bắt đầu!
+                      ${cloudSyncStatus === 'syncing' ? '🔄 Đang đồng bộ tài khoản gia đình từ Cloud...' : `Chưa có thành viên nào. Hãy chuyển sang tab <strong>Đăng ký TV</strong> (mã mời <strong class="font-mono">${escapeHtml(state.inviteCode)}</strong>) hoặc <strong>Tạo Nhà mới</strong> để bắt đầu!`}
                     </div>
-                  ` : ''}
+                  ` : `
+                    <div class="mt-4 p-2.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-800 text-center font-medium">
+                      ✓ Đã đồng bộ <strong>${state.members.length} thành viên</strong> của ${escapeHtml(famName)} từ Cloud • Nhập SĐT & PIN để đăng nhập
+                    </div>
+                  `}
                 ` : ''}
 
                 ${mode === 'register' ? `
@@ -4611,6 +4622,7 @@
               state.achievementMemberId = cur.id;
             }
             saveState();
+            pushToCloud(true);
             closeModal();
             showToast('Đã đặt lại toàn bộ dữ liệu về 0!', 'info');
             render();
