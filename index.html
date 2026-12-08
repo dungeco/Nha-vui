@@ -467,7 +467,7 @@
         }
       }
 
-      async function pullFromCloud(silent = true, forceOverwriteLocal = false) {
+      async function pullFromCloud(silent = true, forceOverwriteLocal = false, skipRender = false) {
         if (!state.cloudConfig || !state.cloudConfig.enabled) return false;
         const url = buildCloudEndpoint(state.cloudConfig);
         if (!url) return false;
@@ -514,7 +514,10 @@
             cloudLastError = '';
             if (applied) {
               const modalOpen = document.getElementById('modal-root') && !document.getElementById('modal-root').classList.contains('hidden');
-              if (!modalOpen) render();
+              const activeTag = document.activeElement ? document.activeElement.tagName : '';
+              const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+              const isOnFormTab = !state.currentUserId && state.authMode !== 'login';
+              if (!skipRender && !modalOpen && !isTyping && !isOnFormTab) render();
               else updateCloudBadgeDom();
             }
             return true;
@@ -1028,7 +1031,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h1 class="text-xl font-black tracking-tight">${escapeHtml(famName)}</h1>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.4</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.5</span>
                       </div>
                       <p class="text-xs text-white/90">Gia đình hạnh phúc • Thông minh mỗi ngày</p>
                     </div>
@@ -1314,10 +1317,6 @@
         if (regForm) {
           regForm.addEventListener('submit', async e => {
             e.preventDefault();
-            // Always pull latest family members from Cloud before registering so devices merge cleanly
-            if (state.cloudConfig && state.cloudConfig.enabled) {
-              await pullFromCloud(true, true);
-            }
             const errEl = document.getElementById('reg-error');
             const code = (document.getElementById('reg-code').value || '').trim().toUpperCase();
             const role = document.getElementById('reg-role').value;
@@ -1326,6 +1325,22 @@
             const phone = normalizePhone(document.getElementById('reg-phone').value);
             const pin = (document.getElementById('reg-pin').value || '').trim();
             const pin2 = (document.getElementById('reg-pin2').value || '').trim();
+
+            if (!name || phone.length < 9) {
+              errEl.textContent = 'Vui lòng nhập đầy đủ tên và số điện thoại hợp lệ.';
+              errEl.classList.remove('hidden');
+              return;
+            }
+            if (!/^\d{4}$/.test(pin) || pin !== pin2) {
+              errEl.textContent = 'Mã PIN phải gồm đúng 4 chữ số và khớp nhau.';
+              errEl.classList.remove('hidden');
+              return;
+            }
+
+            // Pull latest family members silently (skipRender=true) so we merge without wiping inputs
+            if (state.cloudConfig && state.cloudConfig.enabled) {
+              await pullFromCloud(true, true, true);
+            }
 
             if (code !== String(state.inviteCode || 'NV-2026').toUpperCase()) {
               errEl.textContent = 'Mã mời gia đình không đúng. Vui lòng hỏi lại Bố/Mẹ.';
@@ -1369,6 +1384,9 @@
             state.authMode = 'login';
             pushSystemChat(newMember.id, `Chào mừng ${newMember.name} vừa đăng ký tham gia ${state.familyName || 'Nhà Vui'}! 🎉`);
             saveState();
+            if (state.cloudConfig && state.cloudConfig.enabled) {
+              await pushToCloud(true);
+            }
             triggerConfetti();
             loginAs(newMember.id);
           });
