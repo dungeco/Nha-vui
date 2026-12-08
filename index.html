@@ -15,6 +15,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
     :root {
@@ -274,7 +275,7 @@
           cloudConfig: {
             enabled: true,
             provider: 'supabase',
-            dbUrl: 'https://vbxjyswmmtlgibizeugt.supabase.co/rest/v1',
+            dbUrl: 'https://vbxjyswmmtlgibizeugt.supabase.co',
             authSecret: 'sb_publishable_Dx03TkLuXZ6JdUsaPldXPA_IcQ5Pb8U',
             roomKey: 'NV-2026',
             lastSyncAt: null
@@ -341,7 +342,7 @@
               if (!parsed.authMode) parsed.authMode = 'login';
               if (typeof parsed.hideQuickLogin !== 'boolean') parsed.hideQuickLogin = false;
               if (typeof parsed.updatedAt !== 'number') parsed.updatedAt = 0;
-              if (!parsed.cloudConfig || !parsed.cloudConfig.dbUrl) parsed.cloudConfig = { enabled: true, provider: 'supabase', dbUrl: 'https://vbxjyswmmtlgibizeugt.supabase.co/rest/v1', authSecret: 'sb_publishable_Dx03TkLuXZ6JdUsaPldXPA_IcQ5Pb8U', roomKey: parsed.inviteCode || 'NV-2026', lastSyncAt: null };
+              if (!parsed.cloudConfig || !parsed.cloudConfig.dbUrl) parsed.cloudConfig = { enabled: true, provider: 'supabase', dbUrl: 'https://vbxjyswmmtlgibizeugt.supabase.co', authSecret: 'sb_publishable_Dx03TkLuXZ6JdUsaPldXPA_IcQ5Pb8U', roomKey: parsed.inviteCode || 'NV-2026', lastSyncAt: null };
               if (!parsed.reminderSettings) parsed.reminderSettings = { enabled: true, sound: true, leadMinutes: 30 };
               if (!parsed.dismissedReminders) parsed.dismissedReminders = {};
               if (!parsed.scheduleSubTab) parsed.scheduleSubTab = 'calendar';
@@ -368,23 +369,42 @@
         'praises', 'messages', 'unreadChatByMember', 'updatedAt'
       ];
 
+      let supabaseClientCache = { url: '', key: '', client: null };
+      let cloudRemoteMembersCount = null;
+
       function isSupabaseConfig(cfg) {
         if (!cfg || !cfg.dbUrl) return false;
         return cfg.provider === 'supabase' || cfg.dbUrl.includes('supabase.co');
       }
 
+      function getSupabaseProjectUrl(rawUrl) {
+        return String(rawUrl || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+      }
+
+      function getSupabaseClient(cfg) {
+        if (!cfg || !window.supabase || typeof window.supabase.createClient !== 'function') return null;
+        const projUrl = getSupabaseProjectUrl(cfg.dbUrl);
+        const key = String(cfg.authSecret || '').trim();
+        if (!projUrl.startsWith('https://') || !key) return null;
+        if (supabaseClientCache.client && supabaseClientCache.url === projUrl && supabaseClientCache.key === key) {
+          return supabaseClientCache.client;
+        }
+        const client = window.supabase.createClient(projUrl, key, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+        supabaseClientCache = { url: projUrl, key, client };
+        return client;
+      }
+
       function buildSupabaseHeaders(key, extra) {
         const k = String(key || '').trim();
         const headers = Object.assign({ 'apikey': k }, extra || {});
-        // Supabase new sb_publishable_ keys are NOT JWTs — only send Authorization: Bearer for legacy eyJ... JWT keys
-        if (k.startsWith('eyJ')) {
-          headers['Authorization'] = `Bearer ${k}`;
-        }
+        if (k.startsWith('eyJ')) headers['Authorization'] = `Bearer ${k}`;
         return headers;
       }
 
       function normalizeRoomKey(cfg) {
-        return String((cfg && cfg.roomKey) || state.inviteCode || 'NV-2026').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'NV-2026';
+        return String((cfg && cfg.roomKey) || 'NV-2026').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'NV-2026';
       }
 
       function buildCloudEndpoint(cfg) {
@@ -416,50 +436,60 @@
       }
 
       async function pushToCloud(forcePush = false) {
-        if (isPullingFromCloud || !state.cloudConfig || !state.cloudConfig.enabled) return;
-        if (!forcePush && (!state.members || state.members.length === 0)) return;
+        if (isPullingFromCloud || !state.cloudConfig || !state.cloudConfig.enabled) return false;
+        if (!forcePush && (!state.members || state.members.length === 0)) return false;
         const url = buildCloudEndpoint(state.cloudConfig);
-        if (!url) return;
+        if (!url) return false;
         try {
           cloudSyncStatus = 'syncing';
           updateCloudBadgeDom();
-          let res;
           if (isSupabaseConfig(state.cloudConfig)) {
-            const key = String(state.cloudConfig.authSecret || '').trim();
             const room = normalizeRoomKey(state.cloudConfig);
-            res = await fetch(`${url}?on_conflict=room_key`, {
-              method: 'POST',
-              headers: buildSupabaseHeaders(key, {
-                'Content-Type': 'application/json',
-                'Prefer': 'resolution=merge-duplicates,return=minimal'
-              }),
-              body: JSON.stringify({
-                room_key: room,
-                payload: extractSharedPayload(),
-                updated_at: state.updatedAt || Date.now()
-              })
-            });
+            const row = {
+              room_key: room,
+              payload: extractSharedPayload(),
+              updated_at: state.updatedAt || Date.now()
+            };
+            const sb = getSupabaseClient(state.cloudConfig);
+            if (sb) {
+              const { error } = await sb.from('nha_vui_rooms').upsert(row, { onConflict: 'room_key' });
+              if (error) throw new Error(error.message || JSON.stringify(error));
+            } else {
+              const key = String(state.cloudConfig.authSecret || '').trim();
+              const res = await fetch(`${url}?on_conflict=room_key`, {
+                method: 'POST',
+                headers: buildSupabaseHeaders(key, {
+                  'Content-Type': 'application/json',
+                  'Prefer': 'resolution=merge-duplicates,return=minimal'
+                }),
+                body: JSON.stringify(row)
+              });
+              if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
+            }
+            cloudRemoteMembersCount = state.members.length;
           } else {
-            res = await fetch(url, {
+            const res = await fetch(url, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(extractSharedPayload())
             });
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
           }
-          if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
           state.cloudConfig.lastSyncAt = formatTimeNow();
           cloudSyncStatus = 'online';
           cloudLastError = '';
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
           updateCloudBadgeDom();
+          return true;
         } catch (err) {
           cloudSyncStatus = 'error';
-          cloudLastError = err && err.message ? err.message : 'Lỗi kết nối mạng';
+          cloudLastError = err && err.message ? err.message : 'Lỗi kết nối Cloud';
           updateCloudBadgeDom();
+          return false;
         }
       }
 
-      async function pullFromCloud(silent = true) {
+      async function pullFromCloud(silent = true, forceOverwriteLocal = false) {
         if (!state.cloudConfig || !state.cloudConfig.enabled) return false;
         const url = buildCloudEndpoint(state.cloudConfig);
         if (!url) return false;
@@ -470,25 +500,47 @@
           }
           let remote = null;
           if (isSupabaseConfig(state.cloudConfig)) {
-            const key = String(state.cloudConfig.authSecret || '').trim();
             const room = normalizeRoomKey(state.cloudConfig);
-            const res = await fetch(`${url}?room_key=eq.${encodeURIComponent(room)}&select=room_key,payload,updated_at`, {
-              method: 'GET',
-              headers: buildSupabaseHeaders(key, { 'Accept': 'application/json' })
-            });
-            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
-            const rows = await res.json();
-            if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
-              remote = rows[0].payload;
-              if (rows[0].updated_at && !remote.updatedAt) remote.updatedAt = Number(rows[0].updated_at);
+            const sb = getSupabaseClient(state.cloudConfig);
+            if (sb) {
+              const { data, error } = await sb
+                .from('nha_vui_rooms')
+                .select('room_key,payload,updated_at')
+                .eq('room_key', room)
+                .maybeSingle();
+              if (error) throw new Error(error.message || JSON.stringify(error));
+              if (data && data.payload) {
+                remote = data.payload;
+                if (data.updated_at && !remote.updatedAt) remote.updatedAt = Number(data.updated_at);
+              }
+            } else {
+              const key = String(state.cloudConfig.authSecret || '').trim();
+              const res = await fetch(`${url}?room_key=eq.${encodeURIComponent(room)}&select=room_key,payload,updated_at`, {
+                method: 'GET',
+                headers: buildSupabaseHeaders(key, { 'Accept': 'application/json' })
+              });
+              if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
+              const rows = await res.json();
+              if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
+                remote = rows[0].payload;
+                if (rows[0].updated_at && !remote.updatedAt) remote.updatedAt = Number(rows[0].updated_at);
+              }
             }
           } else {
             const res = await fetch(url, { method: 'GET' });
-            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 140) : ''}`); }
             remote = await res.json();
           }
 
-          if (remote && ((remote.updatedAt && remote.updatedAt > (state.updatedAt || 0)) || (state.members.length === 0 && Array.isArray(remote.members) && remote.members.length > 0))) {
+          cloudRemoteMembersCount = (remote && Array.isArray(remote.members)) ? remote.members.length : 0;
+
+          const shouldApply = remote && (
+            forceOverwriteLocal ||
+            (remote.updatedAt && remote.updatedAt > (state.updatedAt || 0)) ||
+            (state.members.length === 0 && Array.isArray(remote.members) && remote.members.length > 0)
+          );
+
+          if (shouldApply) {
             isPullingFromCloud = true;
             const applied = applySharedPayload(remote);
             state.cloudConfig.lastSyncAt = formatTimeNow();
@@ -503,9 +555,11 @@
             }
             return true;
           } else if (!remote) {
-            if (state.members && state.members.length > 0) await pushToCloud();
-            else {
+            if (state.members && state.members.length > 0) {
+              await pushToCloud();
+            } else {
               cloudSyncStatus = 'online';
+              cloudLastError = '';
               updateCloudBadgeDom();
             }
             return true;
@@ -534,7 +588,7 @@
           pullFromCloud(true);
           cloudSyncTimerId = setInterval(() => {
             pullFromCloud(true);
-          }, 5000);
+          }, 3000);
         } else {
           cloudSyncStatus = 'local';
         }
@@ -1005,7 +1059,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h1 class="text-xl font-black tracking-tight">${escapeHtml(famName)}</h1>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.2</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.3</span>
                       </div>
                       <p class="text-xs text-white/90">Gia đình hạnh phúc • Thông minh mỗi ngày</p>
                     </div>
@@ -1370,6 +1424,7 @@
             const adminId = 'admin_' + Date.now();
             fresh.familyName = famName;
             fresh.inviteCode = invCode;
+            fresh.cloudConfig.roomKey = 'NV-2026';
             fresh.hideQuickLogin = true;
             fresh.authMode = 'login';
             fresh.members = [{
@@ -3795,11 +3850,16 @@
               }</div>
               <div class="text-[11px] opacity-80 mt-0.5">${
                 cfg.enabled
-                  ? (cloudLastError ? cloudLastError : `Phòng: ${escapeHtml(cfg.roomKey || state.inviteCode)} • Đồng bộ lúc ${cfg.lastSyncAt || 'vừa xong'}`)
+                  ? (cloudLastError ? `Lỗi: ${escapeHtml(cloudLastError)}` : `Phòng: ${escapeHtml(normalizeRoomKey(cfg))} • Trên Cloud: ${cloudRemoteMembersCount !== null ? cloudRemoteMembersCount : '?'} TV • Máy này: ${state.members.length} TV • ${cfg.lastSyncAt || 'vừa xong'}`)
                   : 'Nhập link Firebase DB hoặc dán Mã kết nối gia đình bên dưới'
               }</div>
             </div>
-            ${cfg.enabled ? `<button type="button" id="btn-sync-now" class="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-700 font-bold text-[11px] shrink-0">Đồng bộ ngay</button>` : ''}
+            ${cfg.enabled ? `
+              <div class="flex flex-col gap-1 shrink-0">
+                <button type="button" id="btn-sync-now" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-700 font-bold text-[11px]">⬇️ Kéo từ Cloud</button>
+                <button type="button" id="btn-push-now" class="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 font-bold text-[11px]">⬆️ Đẩy lên Cloud</button>
+              </div>
+            ` : ''}
           </div>
 
           <!-- Quick Paste Join Code (For Mom & Children's Phones) -->
@@ -3865,12 +3925,27 @@
           const syncNowBtn = document.getElementById('btn-sync-now');
           if (syncNowBtn) {
             syncNowBtn.onclick = async () => {
-              const ok = await pullFromCloud(false);
+              const ok = await pullFromCloud(false, true);
               if (ok) {
-                showToast('Đã đồng bộ dữ liệu mới nhất từ Cloud!');
+                showToast(`Đã tải dữ liệu từ Cloud (${state.members.length} thành viên)!`);
+                render();
                 openCloudSyncModal();
               } else {
-                showToast('Không thể đồng bộ — kiểm tra lại URL hoặc mạng.', 'error');
+                showToast(`Lỗi kéo Cloud: ${cloudLastError || 'kiểm tra kết nối'}`, 'error');
+                openCloudSyncModal();
+              }
+            };
+          }
+          const pushNowBtn = document.getElementById('btn-push-now');
+          if (pushNowBtn) {
+            pushNowBtn.onclick = async () => {
+              state.updatedAt = Date.now();
+              const ok = await pushToCloud(true);
+              if (ok) {
+                showToast(`Đã đẩy dữ liệu máy này lên Cloud (${state.members.length} thành viên)!`);
+                openCloudSyncModal();
+              } else {
+                showToast(`Lỗi đẩy Cloud: ${cloudLastError || 'kiểm tra kết nối'}`, 'error');
                 openCloudSyncModal();
               }
             };
