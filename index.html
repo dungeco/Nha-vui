@@ -373,6 +373,16 @@
         return cfg.provider === 'supabase' || cfg.dbUrl.includes('supabase.co');
       }
 
+      function buildSupabaseHeaders(key, extra) {
+        const k = String(key || '').trim();
+        const headers = Object.assign({ 'apikey': k }, extra || {});
+        // Supabase new sb_publishable_ keys are NOT JWTs — only send Authorization: Bearer for legacy eyJ... JWT keys
+        if (k.startsWith('eyJ')) {
+          headers['Authorization'] = `Bearer ${k}`;
+        }
+        return headers;
+      }
+
       function normalizeRoomKey(cfg) {
         return String((cfg && cfg.roomKey) || state.inviteCode || 'NV-2026').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'NV-2026';
       }
@@ -419,12 +429,10 @@
             const room = normalizeRoomKey(state.cloudConfig);
             res = await fetch(`${url}?on_conflict=room_key`, {
               method: 'POST',
-              headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${key}`,
+              headers: buildSupabaseHeaders(key, {
                 'Content-Type': 'application/json',
                 'Prefer': 'resolution=merge-duplicates,return=minimal'
-              },
+              }),
               body: JSON.stringify({
                 room_key: room,
                 payload: extractSharedPayload(),
@@ -438,7 +446,7 @@
               body: JSON.stringify(extractSharedPayload())
             });
           }
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
           state.cloudConfig.lastSyncAt = formatTimeNow();
           cloudSyncStatus = 'online';
           cloudLastError = '';
@@ -466,12 +474,9 @@
             const room = normalizeRoomKey(state.cloudConfig);
             const res = await fetch(`${url}?room_key=eq.${encodeURIComponent(room)}&select=room_key,payload,updated_at`, {
               method: 'GET',
-              headers: {
-                'apikey': key,
-                'Authorization': `Bearer ${key}`
-              }
+              headers: buildSupabaseHeaders(key, { 'Accept': 'application/json' })
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
             const rows = await res.json();
             if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
               remote = rows[0].payload;
@@ -479,7 +484,7 @@
             }
           } else {
             const res = await fetch(url, { method: 'GET' });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`HTTP ${res.status}${txt ? ': ' + txt.slice(0, 120) : ''}`); }
             remote = await res.json();
           }
 
@@ -1000,7 +1005,7 @@
                     <div>
                       <div class="flex items-center gap-2">
                         <h1 class="text-xl font-black tracking-tight">${escapeHtml(famName)}</h1>
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.1</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300/25 text-yellow-100 border border-yellow-200/40">v1.2</span>
                       </div>
                       <p class="text-xs text-white/90">Gia đình hạnh phúc • Thông minh mỗi ngày</p>
                     </div>
