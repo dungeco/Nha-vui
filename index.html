@@ -111,7 +111,8 @@
         <form id="supaConfigForm" class="hidden space-y-2 pt-2 border-t border-[#292218]">
           <input id="supaUrlInput" type="url" placeholder="Supabase Project URL (https://xxx.supabase.co)" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
           <input id="supaKeyInput" type="password" placeholder="Supabase Publishable / Anon Key" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
-          <button type="submit" class="btn-outline-gold w-full py-2 rounded-xl text-xs font-semibold">Lưu cấu hình Supabase</button>
+          <button type="submit" class="btn-outline-gold w-full py-2 rounded-xl text-xs font-semibold">Lưu &amp; Kiểm tra kết nối Supabase</button>
+          <button id="copyAuthInviteLinkBtn" type="button" class="w-full py-1.5 rounded-xl bg-[#1A1711] border border-[#3A3122] text-[11px] text-[#D7BA73] hover:border-[#E5A926] transition">Chép link mời cho máy khác (kèm cấu hình)</button>
         </form>
       </div>
 
@@ -387,6 +388,65 @@
       window._toastT = setTimeout(() => el.classList.add('hidden'), 3200);
     }
 
+    function normalizePhone(raw) {
+      let s = String(raw || '').replace(/[\s\-.()]/g, '');
+      if (s.startsWith('+84')) s = '0' + s.slice(3);
+      else if (s.startsWith('84') && s.length >= 10) s = '0' + s.slice(2);
+      return s;
+    }
+
+    let prefilledRoomCode = '';
+    function parseInviteHash() {
+      try {
+        const h = window.location.hash || '';
+        if (!h.startsWith('#cfg=')) return;
+        const b64 = decodeURIComponent(h.slice(5));
+        const jsonStr = decodeURIComponent(escape(atob(b64)));
+        const parsed = JSON.parse(jsonStr);
+        if (parsed && parsed.url && parsed.anonKey) {
+          supaConfig.url = parsed.url.trim();
+          supaConfig.anonKey = parsed.anonKey.trim();
+          localStorage.setItem(LOCAL_SUPA_KEY, JSON.stringify(supaConfig));
+          if (parsed.roomCode) prefilledRoomCode = String(parsed.roomCode).trim().toUpperCase();
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+          setTimeout(() => showToast('Đã tự động kết nối Supabase từ link mời!'), 250);
+        }
+      } catch (e) {}
+    }
+
+    function copyInviteLinkWithConfig() {
+      if (!isSupaConfigured()) {
+        showToast('Hãy lưu URL & Key Supabase trước khi chép link mời.');
+        return;
+      }
+      const payload = {
+        url: supaConfig.url,
+        anonKey: supaConfig.anonKey,
+        roomCode: roomData ? roomData.roomCode : ''
+      };
+      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      const baseUrl = window.location.href.split('#')[0];
+      const inviteUrl = `${baseUrl}#cfg=${encodeURIComponent(b64)}`;
+      const fallbackCopy = () => {
+        const ta = document.createElement('textarea');
+        ta.value = inviteUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Đã chép link mời kèm kết nối Supabase!'); }
+        catch (e) { showToast('Không thể tự chép, hãy kiểm tra quyền bộ nhớ tạm.'); }
+        document.body.removeChild(ta);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(inviteUrl)
+          .then(() => showToast('Đã chép link mời kèm kết nối Supabase! Gửi qua Zalo cho máy khác mở là đăng nhập được ngay.'))
+          .catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    }
+
     // =========================================================================
     // SUPABASE REST API SYNC (Header apikey, no Authorization Bearer)
     // =========================================================================
@@ -394,7 +454,23 @@
       return Boolean(supaConfig.url && supaConfig.anonKey);
     }
 
+    let lastSupaError = '';
+    async function testSupabaseConnection() {
+      if (!isSupaConfigured()) return { ok: false, error: 'Chưa nhập URL hoặc Key' };
+      try {
+        const cleanUrl = supaConfig.url.replace(/\/$/, '');
+        const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}?select=room_code&limit=1`, {
+          headers: { 'apikey': supaConfig.anonKey, 'Content-Type': 'application/json' }
+        });
+        if (!res.ok) return { ok: false, error: `HTTP ${res.status} — kiểm tra lại Key hoặc chạy supabase_schema.sql` };
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: 'Không kết nối được tới máy chủ Supabase' };
+      }
+    }
+
     async function pullRoomFromSupabase(roomCode) {
+      lastSupaError = '';
       if (!isSupaConfigured() || !roomCode) return null;
       try {
         const cleanUrl = supaConfig.url.replace(/\/$/, '');
@@ -404,19 +480,25 @@
             'Content-Type': 'application/json'
           }
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+          lastSupaError = `Lỗi Supabase (${res.status})`;
+          return null;
+        }
         const rows = await res.json();
         return (rows && rows[0] && rows[0].payload) ? rows[0].payload : null;
-      } catch (e) { return null; }
+      } catch (e) {
+        lastSupaError = 'Không thể kết nối mạng tới Supabase';
+        return null;
+      }
     }
 
     async function pushRoomToSupabase() {
-      if (!roomData) return;
+      if (!roomData) return false;
       try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
-      if (!isSupaConfigured()) return;
+      if (!isSupaConfigured()) return false;
       try {
         const cleanUrl = supaConfig.url.replace(/\/$/, '');
-        await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}`, {
+        const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}`, {
           method: 'POST',
           headers: {
             'apikey': supaConfig.anonKey,
@@ -430,7 +512,17 @@
             updated_at: new Date().toISOString()
           })
         });
-      } catch (e) {}
+        if (!res.ok) {
+          lastSupaError = `Lỗi đồng bộ Supabase (${res.status})`;
+          showToast(lastSupaError + ' — kiểm tra lại Key/SQL!');
+          return false;
+        }
+        lastSupaError = '';
+        return true;
+      } catch (e) {
+        lastSupaError = 'Lỗi mạng khi đồng bộ Supabase';
+        return false;
+      }
     }
 
     function saveLocalSession() {
@@ -542,7 +634,7 @@
         container.innerHTML = `
           <form id="loginForm" class="space-y-3">
             <h2 class="text-sm font-bold text-[#F5F1E8]">Đăng nhập thành viên</h2>
-            <input name="roomCode" type="text" required value="${roomData ? roomData.roomCode : ''}" placeholder="Mã phòng gia đình (VD: NEP2050)" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2.5 text-xs text-[#F5F1E8] uppercase placeholder-[#7A7265]" />
+            <input name="roomCode" type="text" required value="${prefilledRoomCode || (roomData ? roomData.roomCode : '')}" placeholder="Mã phòng gia đình (VD: NHAVUI2050)" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2.5 text-xs text-[#F5F1E8] uppercase placeholder-[#7A7265]" />
             <input name="phone" type="tel" required placeholder="Số điện thoại" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             <input name="pin" type="password" inputmode="numeric" maxlength="6" required placeholder="Mã PIN (4–6 số)" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             <button type="submit" class="btn-gold w-full py-2.5 rounded-xl text-xs">Vào không gian gia đình</button>
@@ -568,7 +660,7 @@
           <form id="registerForm" class="space-y-2.5">
             <h2 class="text-sm font-bold text-[#F5F1E8]">Đăng ký Thành viên mới</h2>
             <p class="text-[11px] text-[#9E9586]">Yêu cầu sẽ gửi vào hàng chờ để Quản trị viên gia đình phê duyệt.</p>
-            <input name="roomCode" type="text" required value="${roomData ? roomData.roomCode : ''}" placeholder="Mã phòng gia đình" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] uppercase placeholder-[#7A7265]" />
+            <input name="roomCode" type="text" required value="${prefilledRoomCode || (roomData ? roomData.roomCode : '')}" placeholder="Mã phòng gia đình" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] uppercase placeholder-[#7A7265]" />
             <input name="name" type="text" required placeholder="Họ tên / Tên gọi (VD: Chị Minh 17t)" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             <select name="ageGroup" class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#E5A926] font-semibold">
               <option value="adult">Người lớn / Bố Mẹ</option>
@@ -594,18 +686,26 @@
         loginForm.addEventListener('submit', async e => {
           e.preventDefault();
           const code = loginForm.elements.roomCode.value.trim().toUpperCase();
-          const phone = loginForm.elements.phone.value.trim();
+          const phone = normalizePhone(loginForm.elements.phone.value);
           const pin = loginForm.elements.pin.value.trim();
 
           if (isSupaConfigured()) {
             const remote = await pullRoomFromSupabase(code);
             if (remote) roomData = remote;
-          }
-          if (!roomData || roomData.roomCode !== code) {
-            showToast('Không tìm thấy mã phòng gia đình này.');
+            else if (lastSupaError) {
+              showToast(lastSupaError + ' — kiểm tra kết nối Supabase bên dưới.');
+              return;
+            }
+          } else if (!roomData || roomData.roomCode !== code) {
+            document.getElementById('supaConfigForm').classList.remove('hidden');
+            showToast('Máy này chưa kết nối Supabase! Hãy nhập URL/Key bên dưới hoặc mở link mời từ máy chủ.');
             return;
           }
-          const member = roomData.members.find(m => m.phone === phone && m.pin === pin);
+          if (!roomData || roomData.roomCode !== code) {
+            showToast('Không tìm thấy mã phòng "' + code + '" trên Supabase. Kiểm tra mã phòng hoặc đồng bộ từ máy chủ.');
+            return;
+          }
+          const member = roomData.members.find(m => normalizePhone(m.phone) === phone && String(m.pin).trim() === pin);
           if (!member) {
             showToast('Sai số điện thoại hoặc mã PIN.');
             return;
@@ -637,7 +737,7 @@
           const familyName = createRoomForm.elements.familyName.value.trim();
           const roomCode = createRoomForm.elements.roomCode.value.trim().toUpperCase();
           const adminName = createRoomForm.elements.adminName.value.trim();
-          const phone = createRoomForm.elements.phone.value.trim();
+          const phone = normalizePhone(createRoomForm.elements.phone.value);
           const pin = createRoomForm.elements.pin.value.trim();
           if (pin.length < 4) { showToast('PIN cần tối thiểu 4 số.'); return; }
 
@@ -694,19 +794,27 @@
           const code = registerForm.elements.roomCode.value.trim().toUpperCase();
           const name = registerForm.elements.name.value.trim();
           const ageGroup = registerForm.elements.ageGroup.value;
-          const phone = registerForm.elements.phone.value.trim();
+          const phone = normalizePhone(registerForm.elements.phone.value);
           const pin = registerForm.elements.pin.value.trim();
           if (pin.length < 4) { showToast('PIN cần tối thiểu 4 số.'); return; }
 
           if (isSupaConfigured()) {
             const remote = await pullRoomFromSupabase(code);
             if (remote) roomData = remote;
-          }
-          if (!roomData || roomData.roomCode !== code) {
-            showToast('Không tìm thấy mã phòng gia đình này.');
+            else if (lastSupaError) {
+              showToast(lastSupaError);
+              return;
+            }
+          } else if (!roomData || roomData.roomCode !== code) {
+            document.getElementById('supaConfigForm').classList.remove('hidden');
+            showToast('Máy này chưa kết nối Supabase! Hãy nhập URL/Key bên dưới hoặc mở link mời từ máy chủ.');
             return;
           }
-          if (roomData.members.some(m => m.phone === phone)) {
+          if (!roomData || roomData.roomCode !== code) {
+            showToast('Không tìm thấy mã phòng "' + code + '" trên Supabase.');
+            return;
+          }
+          if (roomData.members.some(m => normalizePhone(m.phone) === phone)) {
             showToast('Số điện thoại này đã được đăng ký trong phòng.');
             return;
           }
@@ -1372,14 +1480,21 @@
       document.getElementById('supaConfigForm').classList.toggle('hidden');
     });
 
-    document.getElementById('supaConfigForm').addEventListener('submit', e => {
+    document.getElementById('supaConfigForm').addEventListener('submit', async e => {
       e.preventDefault();
       supaConfig.url = document.getElementById('supaUrlInput').value.trim();
       supaConfig.anonKey = document.getElementById('supaKeyInput').value.trim();
       try { localStorage.setItem(LOCAL_SUPA_KEY, JSON.stringify(supaConfig)); } catch (err) {}
-      showToast('Đã lưu cấu hình Supabase!');
+      const testRes = await testSupabaseConnection();
+      if (testRes.ok) {
+        showToast('Kết nối Supabase thành công! Bạn có thể đăng nhập ngay.');
+        if (roomData) await pushRoomToSupabase();
+      } else {
+        showToast('Đã lưu, nhưng kiểm tra lỗi: ' + testRes.error);
+      }
       renderAuthView();
     });
+    document.getElementById('copyAuthInviteLinkBtn').addEventListener('click', copyInviteLinkWithConfig);
 
     document.querySelectorAll('.bottom-tab').forEach(btn => {
       btn.addEventListener('click', () => { uiState.activeTab = btn.dataset.tab; renderApp(); });
@@ -1586,6 +1701,7 @@
     }
 
     // Boot
+    parseInviteHash();
     loadLocalState();
     refreshMobileSetupUI();
     renderApp();
