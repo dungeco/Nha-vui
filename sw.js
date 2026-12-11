@@ -1,9 +1,12 @@
-const CACHE_NAME = 'nep-nha-2050-v1';
+const CACHE_NAME = 'nha-vui-2050-v2';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon-512.png'
+  './icon-180.png',
+  './icon-192.png',
+  './icon-512.png',
+  './og-preview.png'
 ];
 
 self.addEventListener('install', event => {
