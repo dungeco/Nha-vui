@@ -480,15 +480,33 @@
       }
     }
 
-    async function pullRoomFromSupabase(roomCode) {
+    let lastSyncedAt = '';
+    let isAutoSyncing = false;
+    const SEEN_NOTIFS_KEY = 'nha_vui_2050_seen_notifs_v1';
+
+    function getSeenNotifIds() {
+      try { return new Set(JSON.parse(localStorage.getItem(SEEN_NOTIFS_KEY) || '[]')); }
+      catch (e) { return new Set(); }
+    }
+    function markNotifIdsSeen(ids) {
+      try {
+        const s = getSeenNotifIds();
+        ids.forEach(id => s.add(id));
+        localStorage.setItem(SEEN_NOTIFS_KEY, JSON.stringify(Array.from(s).slice(-80)));
+      } catch (e) {}
+    }
+
+    async function pullRoomRecordFromSupabase(roomCode) {
       lastSupaError = '';
       if (!isSupaConfigured() || !roomCode) return null;
       try {
         const cleanUrl = supaConfig.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/$/, '');
-        const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}?room_code=eq.${encodeURIComponent(roomCode)}&select=*`, {
+        const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}?room_code=eq.${encodeURIComponent(roomCode)}&select=payload,updated_at`, {
+          cache: 'no-store',
           headers: {
             'apikey': supaConfig.anonKey,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache, no-store'
           }
         });
         if (!res.ok) {
@@ -498,15 +516,23 @@
           return null;
         }
         const rows = await res.json();
-        return (rows && rows[0] && rows[0].payload) ? rows[0].payload : null;
+        return (rows && rows[0] && rows[0].payload) ? rows[0] : null;
       } catch (e) {
         lastSupaError = 'Không thể kết nối mạng tới Supabase';
         return null;
       }
     }
 
+    async function pullRoomFromSupabase(roomCode) {
+      const rec = await pullRoomRecordFromSupabase(roomCode);
+      if (rec && rec.updated_at) lastSyncedAt = rec.updated_at;
+      return rec ? rec.payload : null;
+    }
+
     async function pushRoomToSupabase() {
       if (!roomData) return false;
+      const nowIso = new Date().toISOString();
+      roomData._updatedAt = nowIso;
       try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
       if (!isSupaConfigured()) return false;
       try {
@@ -522,19 +548,67 @@
             room_code: roomData.roomCode,
             family_name: roomData.familyName,
             payload: roomData,
-            updated_at: new Date().toISOString()
+            updated_at: nowIso
           })
         });
         if (!res.ok) {
-          lastSupaError = `Lỗi đồng bộ Supabase (${res.status})`;
-          showToast(lastSupaError + ' — kiểm tra lại Key/SQL!');
+          let detail = '';
+          try { const j = await res.json(); detail = j.message || j.hint || ''; } catch (e) {}
+          lastSupaError = `Lỗi đồng bộ Supabase (${res.status}${detail ? ': ' + detail : ''})`;
+          showToast(lastSupaError);
           return false;
         }
+        lastSyncedAt = nowIso;
         lastSupaError = '';
         return true;
       } catch (e) {
         lastSupaError = 'Lỗi mạng khi đồng bộ Supabase';
         return false;
+      }
+    }
+
+    function isUserTyping() {
+      const el = document.activeElement;
+      if (!el) return false;
+      const tag = (el.tagName || '').toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    }
+
+    async function autoSyncFromCloud(silent = true) {
+      if (isAutoSyncing || !isSupaConfigured() || !session || !session.roomCode) return;
+      isAutoSyncing = true;
+      try {
+        const rec = await pullRoomRecordFromSupabase(session.roomCode);
+        if (!rec || !rec.payload) return;
+        const remote = rec.payload;
+        const remoteTime = rec.updated_at || remote._updatedAt || '';
+        const localTime = lastSyncedAt || (roomData && roomData._updatedAt) || '';
+        if (remoteTime && localTime && remoteTime === localTime && JSON.stringify(remote) === JSON.stringify(roomData)) {
+          return;
+        }
+        const seen = getSeenNotifIds();
+        const newUnread = (remote.notifications || []).filter(n => n.unread && !seen.has(n.id));
+        roomData = remote;
+        lastSyncedAt = remoteTime;
+        try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
+
+        const totalUnread = (roomData.notifications || []).filter(n => n.unread).length;
+        syncAppIconBadge();
+
+        if (newUnread.length > 0) {
+          markNotifIdsSeen(newUnread.map(n => n.id));
+          const latest = newUnread[0];
+          showSystemNotification(`Nhà Vui 2050: ${latest.title}`, latest.body, totalUnread);
+          if (!silent) showToast(`Có cập nhật mới: ${latest.title}`);
+        } else if (!silent) {
+          showToast('Đã đồng bộ dữ liệu mới nhất từ Supabase!');
+        }
+
+        if (!isUserTyping()) {
+          renderApp();
+        }
+      } finally {
+        isAutoSyncing = false;
       }
     }
 
@@ -569,9 +643,30 @@
       roomData.auditLog = roomData.auditLog.slice(0, 50);
     }
 
+    function showSystemNotification(title, body, badgeCount = 1) {
+      try {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready.then(reg => {
+            if (reg && reg.showNotification) {
+              reg.showNotification(title, {
+                body: body || 'Có cập nhật mới trong gia đình!',
+                icon: './icon-192.png',
+                badge: './icon-192.png',
+                tag: 'nha-vui-2050-update',
+                renotify: true
+              }).catch(() => {});
+            }
+          }).catch(() => {});
+        } else {
+          new Notification(title, { body, icon: './icon-192.png' });
+        }
+      } catch (e) {}
+    }
+
     function syncAppIconBadge() {
       if (!roomData) return;
-      const unread = roomData.notifications.filter(n => n.unread).length;
+      const unread = (roomData.notifications || []).filter(n => n.unread).length;
       [
         document.getElementById('appIconBadge'),
         document.getElementById('bellCountBadge'),
@@ -590,19 +685,21 @@
           if (unread > 0) navigator.setAppBadge(unread).catch(() => {});
           else navigator.clearAppBadge().catch(() => {});
         }
+        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'SET_BADGE', count: unread });
+        }
       } catch (e) {}
     }
 
     function pushFamilyNotification(title, body) {
       if (!roomData) return;
-      roomData.notifications.unshift({ id: 'n' + Date.now(), title, body, time: nowHM(), unread: true });
+      const nid = 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      roomData.notifications.unshift({ id: nid, title, body, time: nowHM(), unread: true });
       roomData.notifications = roomData.notifications.slice(0, 30);
+      markNotifIdsSeen([nid]);
+      const unread = roomData.notifications.filter(n => n.unread).length;
       syncAppIconBadge();
-      try {
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(`Nhà Vui 2050: ${title}`, { body, icon: './icon-512.png' });
-        }
-      } catch (e) {}
+      showSystemNotification(`Nhà Vui 2050: ${title}`, body, unread);
     }
 
     function renderAvatar(member, sizeCls = 'w-8 h-8 text-[11px]') {
@@ -1596,6 +1693,9 @@
     document.getElementById('markAllReadBtn').addEventListener('click', async () => {
       roomData.notifications.forEach(n => { n.unread = false; });
       syncAppIconBadge();
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_NOTIFS' });
+      }
       await pushRoomToSupabase();
       document.getElementById('notifModal').classList.add('hidden');
       showToast('Đã đánh dấu đọc tất cả!');
@@ -1687,13 +1787,22 @@
     }
 
     function testMobileBadgeAndNotif() {
-      if ('setAppBadge' in navigator) {
-        navigator.setAppBadge(1).catch(() => {});
+      const count = (roomData && roomData.notifications) ? Math.max(1, roomData.notifications.filter(n => n.unread).length) : 1;
+      if ('setAppBadge' in navigator) navigator.setAppBadge(count).catch(() => {});
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({
+          type: 'SHOW_NOTIF',
+          title: 'Nhà Vui 2050',
+          body: 'Kiểm tra thông báo và chấm đỏ trên icon màn hình chính thành công!',
+          badgeCount: count
+        });
       }
       if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Nhà Vui 2050', { body: 'Kiểm tra thông báo và chấm đỏ thành công!', icon: './icon-512.png' });
+        showSystemNotification('Nhà Vui 2050', 'Kiểm tra thông báo và chấm đỏ trên icon màn hình chính thành công!', count);
+        showToast('Đã gửi thông báo & gắn số đỏ lên icon! Hãy thoát ra màn hình chính để xem.');
+      } else {
+        showToast('Hãy bấm "Bật thông báo" trước để điện thoại cho phép hiện chấm đỏ trên icon!');
       }
-      showToast('Đã gửi tín hiệu kiểm tra thông báo & chấm đỏ!');
     }
 
     document.getElementById('toggleMobileSetupBtn').addEventListener('click', () => {
@@ -1713,11 +1822,24 @@
       });
     }
 
+    // Auto-sync across devices (every 8s + on app resume/focus/online)
+    setInterval(() => {
+      if (document.visibilityState === 'visible') autoSyncFromCloud(true);
+    }, 8000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') autoSyncFromCloud(true);
+    });
+    window.addEventListener('focus', () => autoSyncFromCloud(true));
+    window.addEventListener('online', () => autoSyncFromCloud(false));
+
     // Boot
     parseInviteHash();
     loadLocalState();
     refreshMobileSetupUI();
     renderApp();
+    if (session && session.roomCode) {
+      autoSyncFromCloud(true);
+    }
   </script>
 </body>
 </html>
