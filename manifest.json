@@ -1,18 +1,18 @@
 {
-  "name": "Nhà Vui — Gia Đình Hạnh Phúc",
-  "short_name": "Nhà Vui",
-  "description": "Ứng dụng quản lý gia đình nội bộ online: mục tiêu, lịch trình, quyền lợi, bảo mật, SOS và phòng chat riêng tư.",
+  "name": "Nhà Vui 2050 — Quản lý Gia đình Thông minh",
+  "short_name": "Nhà Vui 2050",
+  "description": "Hệ điều hành gia đình thông minh gắn kết thế hệ, quản lý mục tiêu, nhiệm vụ và tài chính minh bạch.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#fffaf5",
-  "theme_color": "#f97316",
+  "orientation": "portrait",
+  "background_color": "#0D0C0A",
+  "theme_color": "#0D0C0A",
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
