@@ -321,8 +321,8 @@
     // CẤU HÌNH SUPABASE MẶC ĐỊNH (Điền thông tin project của bạn trước khi đẩy GitHub)
     // =========================================================================
     const DEFAULT_SUPABASE_CONFIG = {
-      url: '', // VD: 'https://xxxxxxxxxxxx.supabase.co'
-      anonKey: '', // Supabase Publishable / Anon Key
+      url: 'https://vbxjyswmmtlgibizeugt.supabase.co',
+      anonKey: 'sb_publishable_Dx03TkLuXZ6JdUsaPldXPA_IcQ5Pb8U',
       table: 'nep_nha_rooms'
     };
 
@@ -458,7 +458,7 @@
     async function testSupabaseConnection() {
       if (!isSupaConfigured()) return { ok: false, error: 'Chưa nhập URL hoặc Key' };
       try {
-        const cleanUrl = supaConfig.url.replace(/\/$/, '');
+        const cleanUrl = supaConfig.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/$/, '');
         const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}?select=room_code&limit=1`, {
           headers: { 'apikey': supaConfig.anonKey, 'Content-Type': 'application/json' }
         });
@@ -473,7 +473,7 @@
       lastSupaError = '';
       if (!isSupaConfigured() || !roomCode) return null;
       try {
-        const cleanUrl = supaConfig.url.replace(/\/$/, '');
+        const cleanUrl = supaConfig.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/$/, '');
         const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}?room_code=eq.${encodeURIComponent(roomCode)}&select=*`, {
           headers: {
             'apikey': supaConfig.anonKey,
@@ -497,7 +497,7 @@
       try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
       if (!isSupaConfigured()) return false;
       try {
-        const cleanUrl = supaConfig.url.replace(/\/$/, '');
+        const cleanUrl = supaConfig.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/$/, '');
         const res = await fetch(`${cleanUrl}/rest/v1/${supaConfig.table}`, {
           method: 'POST',
           headers: {
