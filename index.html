@@ -58,6 +58,13 @@
     }
     .safe-top { padding-top: max(0.75rem, env(safe-area-inset-top)); }
     .safe-bottom { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus {
+      -webkit-text-fill-color: #F5F1E8 !important;
+      -webkit-box-shadow: 0 0 0px 1000px #13110D inset !important;
+      transition: background-color 5000s ease-in-out 0s;
+    }
     .app-shell { background-color: var(--bg-base); min-height: 100vh; }
     .gold-card { background-color: var(--bg-card); border: 1px solid var(--border-subtle); }
     .gold-card-accent {
@@ -342,8 +349,12 @@
 
     let supaConfig = { ...DEFAULT_SUPABASE_CONFIG };
     try {
-      const savedSupa = JSON.parse(localStorage.getItem(LOCAL_SUPA_KEY) || 'null');
-      if (savedSupa && savedSupa.url && savedSupa.anonKey) supaConfig = { ...supaConfig, ...savedSupa };
+      if (!supaConfig.url || !supaConfig.anonKey) {
+        const savedSupa = JSON.parse(localStorage.getItem(LOCAL_SUPA_KEY) || 'null');
+        if (savedSupa && savedSupa.url && savedSupa.anonKey) supaConfig = { ...supaConfig, ...savedSupa };
+      } else {
+        localStorage.setItem(LOCAL_SUPA_KEY, JSON.stringify(supaConfig));
+      }
     } catch (e) {}
 
     let roomData = null;
@@ -481,7 +492,9 @@
           }
         });
         if (!res.ok) {
-          lastSupaError = `Lỗi Supabase (${res.status})`;
+          let detail = '';
+          try { const j = await res.json(); detail = j.message || j.hint || ''; } catch (e) {}
+          lastSupaError = `Lỗi Supabase (${res.status}${detail ? ': ' + detail : ''})`;
           return null;
         }
         const rows = await res.json();
