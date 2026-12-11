@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nha-vui-2050-v2';
+const CACHE_NAME = 'nha-vui-2050-v8';
 const ASSETS = [
   './',
   './index.html',
