@@ -352,6 +352,10 @@
       authMode: 'login', // 'login' | 'create_room' | 'register'
       activeTab: 'home',
       taskFilter: 'all',
+      perfPeriod: 'week', // 'week' | 'month' | 'all'
+      reviewingTaskId: null,
+      reviewingTaskAction: null, // 'revision' | 'reject'
+      showSharedTaskForm: false,
       goalFilter: 'all',
       reportingMilestoneKey: null,
       selectedMemberId: null,
@@ -365,6 +369,42 @@
     function todayFormatted() {
       const d = new Date();
       return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    }
+    function todayISO() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function currentMonthKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+    const MONTHLY_PERFECT_BONUS_PTS = 20;
+    function isDateInPeriod(isoDate, period) {
+      if (period === 'all') return true;
+      if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return true;
+      const now = new Date();
+      const target = new Date(isoDate + 'T12:00:00');
+      if (isNaN(target.getTime())) return true;
+      if (period === 'month') {
+        return target.getFullYear() === now.getFullYear() && target.getMonth() === now.getMonth();
+      }
+      // 'week': Monday to Sunday of current week
+      const dayOfWeek = (now.getDay() + 6) % 7; // Mon=0..Sun=6
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek, 0, 0, 0);
+      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59);
+      return target >= monday && target <= sunday;
+    }
+    function ensureRoomDataShape() {
+      if (!roomData) return;
+      if (!Array.isArray(roomData.members)) roomData.members = [];
+      if (!Array.isArray(roomData.bigGoals)) roomData.bigGoals = [];
+      if (!Array.isArray(roomData.tasks)) roomData.tasks = [];
+      if (!Array.isArray(roomData.rewardLedger)) roomData.rewardLedger = [];
+      if (!Array.isArray(roomData.notifications)) roomData.notifications = [];
+      if (!Array.isArray(roomData.auditLog)) roomData.auditLog = [];
+      if (!Array.isArray(roomData.sharedTasks)) roomData.sharedTasks = [];
+      if (!Array.isArray(roomData.giftRequests)) roomData.giftRequests = [];
+      if (!roomData.monthlyBonuses || typeof roomData.monthlyBonuses !== 'object') roomData.monthlyBonuses = {};
     }
     function formatVND(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }
     function getDeviceId() {
@@ -870,6 +910,8 @@
             bigGoals: [],
             tasks: [],
             rewardLedger: [],
+            sharedTasks: [],
+            giftRequests: [],
             pendingApprovals: [],
             notifications: [
               { id: 'n_init', title: 'Chào mừng tới Nhà Vui 2050', body: `Phòng "${familyName}" đã sẵn sàng. Hãy thêm mục tiêu và mời thành viên!`, time: nowHM(), unread: true }
@@ -950,10 +992,76 @@
     // =========================================================================
     function renderHomeTab() {
       const me = getCurrentMember();
+      const admin = isAdmin(me);
       const approvedMembers = roomData.members.filter(m => m.status === 'approved');
       const coopPct = Math.min(100, Math.round((roomData.coopPoints / (roomData.coopGoal || 200)) * 100));
+      const activeShared = (roomData.sharedTasks || []).filter(s => s.status !== 'done');
 
       return `
+        <!-- Pinned Shared Family Task Notice Banner -->
+        <section class="rounded-2xl p-3.5 space-y-2.5 bg-gradient-to-br from-[#261E0F] via-[#1A150C] to-[#14110B] border border-[#E5A926]/80 shadow-lg">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-7 h-7 rounded-xl bg-[#E5A926]/20 border border-[#E5A926]/60 text-[#F3BC3E] flex items-center justify-center shrink-0">
+                <i data-lucide="megaphone" class="w-4 h-4"></i>
+              </span>
+              <div class="min-w-0">
+                <h2 class="text-xs font-extrabold text-[#F3BC3E] uppercase tracking-wide">Thông báo Việc Chung Gia Đình</h2>
+                <p class="text-[10px] text-[#C8C0B2]">Ghim nổi bật để cả nhà cùng chung tay</p>
+              </div>
+            </div>
+            <button id="toggleSharedTaskFormBtn" type="button" class="btn-outline-gold px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0">
+              ${uiState.showSharedTaskForm ? 'Đóng' : '+ Đăng việc chung'}
+            </button>
+          </div>
+
+          ${uiState.showSharedTaskForm ? `
+            <form id="createSharedTaskForm" class="bg-[#12100C] border border-[#4D3E24] rounded-xl p-2.5 space-y-2">
+              <input name="title" type="text" required placeholder="Tên việc chung (VD: Tổng vệ sinh nhà đón cuối tuần)..." class="w-full bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+              <div class="grid grid-cols-2 gap-2">
+                <input name="schedule" type="text" required placeholder="Thời gian (VD: 09:00 Chủ nhật)" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#E5A926] font-semibold placeholder-[#7A7265]" />
+                <input name="note" type="text" placeholder="Ghi chú ngắn (tuỳ chọn)" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+              </div>
+              <button type="submit" class="btn-gold w-full py-1.5 rounded-lg text-xs">Ghim thông báo lên Trang chủ</button>
+            </form>
+          ` : ''}
+
+          ${activeShared.length === 0 ? `
+            <p class="text-[11px] text-[#9E9586] bg-[#14110B]/80 border border-[#2D2417] rounded-xl px-3 py-2">
+              Chưa có việc chung nào đang ghim. Bấm <b>+ Đăng việc chung</b> để thông báo cho cả nhà.
+            </p>
+          ` : activeShared.map(st => {
+            const joined = Array.isArray(st.joinedIds) ? st.joinedIds : [];
+            const iJoined = joined.includes(me.id);
+            const joinedNames = joined.map(id => {
+              const m = roomData.members.find(x => x.id === id);
+              return m ? m.name : '';
+            }).filter(Boolean);
+            return `
+              <div class="bg-[#14110B]/90 border border-[#52401E] rounded-xl p-3 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E5A926]/20 text-[#F3BC3E] border border-[#E5A926]/40 mb-1">⏰ ${st.schedule}</span>
+                    <h3 class="text-xs font-extrabold text-[#F5F1E8]">${st.title}</h3>
+                    ${st.note ? `<p class="text-[11px] text-[#C8C0B2] mt-0.5">${st.note}</p>` : ''}
+                  </div>
+                  ${(admin || st.creatorId === me.id) ? `
+                    <button data-shared-action="done" data-shared-id="${st.id}" type="button" class="shared-task-btn text-[10px] px-2 py-1 rounded-lg bg-emerald-950/80 border border-emerald-600/60 text-emerald-300 font-bold shrink-0">✓ Đã xong</button>
+                  ` : ''}
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#292218]">
+                  <p class="text-[10px] text-[#9E9586] truncate">
+                    ${joinedNames.length > 0 ? `Đã nhận chung tay (${joinedNames.length}): <span class="text-[#F5F1E8] font-semibold">${joinedNames.join(', ')}</span>` : 'Chưa có ai xác nhận tham gia'}
+                  </p>
+                  <button data-shared-action="toggle_join" data-shared-id="${st.id}" type="button" class="shared-task-btn px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 ${iJoined ? 'bg-emerald-600/20 border border-emerald-500/60 text-emerald-300' : 'btn-gold'}">
+                    ${iJoined ? '✓ Đã nhận' : '✋ Chung tay'}
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </section>
+
         <section class="gold-card-accent rounded-2xl p-3.5 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-sm font-bold text-[#F5F1E8]">Trạm Cảm Xúc Gia Đình</h2>
@@ -1113,8 +1221,25 @@
       const approvedMembers = roomData.members.filter(m => m.status === 'approved');
       const filteredTasks = roomData.tasks.filter(t => {
         if (uiState.taskFilter === 'mine') return t.assigneeId === me.id;
-        if (uiState.taskFilter === 'pending') return t.status === 'proposed' || t.status === 'submitted';
+        if (uiState.taskFilter === 'pending') return t.status === 'proposed' || t.status === 'submitted' || t.status === 'needs_revision';
         return true;
+      });
+
+      const periodLabel = uiState.perfPeriod === 'week' ? 'Tuần này' : (uiState.perfPeriod === 'month' ? 'Tháng này' : 'Tất cả thời gian');
+      const monthKey = currentMonthKey();
+      const memberStats = approvedMembers.map(m => {
+        const approvedStatuses = ['assigned', 'submitted', 'completed', 'incomplete'];
+        const memberTasks = roomData.tasks.filter(t => t.assigneeId === m.id && approvedStatuses.includes(t.status));
+        const inPeriod = memberTasks.filter(t => isDateInPeriod(t.completedDate || t.dueDate, uiState.perfPeriod));
+        const doneTasks = inPeriod.filter(t => t.status === 'completed');
+        const incCount = inPeriod.filter(t => t.status === 'incomplete').length;
+        const totalApproved = inPeriod.length;
+        const pts = doneTasks.reduce((acc, t) => acc + (t.points || 0), 0);
+        const rate = totalApproved ? Math.round((doneTasks.length / totalApproved) * 100) : 0;
+        const bonusKey = `${monthKey}:${m.id}`;
+        const monthlyPerfect = uiState.perfPeriod === 'month' && totalApproved > 0 && doneTasks.length === totalApproved;
+        const bonusAwarded = Boolean(roomData.monthlyBonuses && roomData.monthlyBonuses[bonusKey]);
+        return { member: m, doneTasks, incCount, totalApproved, pts, cash: pts * POINT_TO_VND, rate, monthlyPerfect, bonusAwarded, bonusKey };
       });
 
       return `
@@ -1150,7 +1275,7 @@
               </select>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <input name="dueDate" type="date" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-2.5 py-2 text-xs text-[#D7D0C2]" />
+              <input name="dueDate" type="date" value="${todayISO()}" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-2.5 py-2 text-xs text-[#D7D0C2]" />
               <input name="dueTime" type="time" value="21:00" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-2.5 py-2 text-xs text-[#E5A926] font-semibold" />
             </div>
             <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs">${admin ? '+ Giao nhiệm vụ' : '+ Gửi đề xuất'}</button>
@@ -1159,6 +1284,7 @@
           <div class="space-y-2">
             ${filteredTasks.length === 0 ? '<p class="text-xs text-center text-[#7A7265] py-3">Chưa có nhiệm vụ nào.</p>' : filteredTasks.map(task => {
               const assignee = roomData.members.find(m => m.id === task.assigneeId);
+              const isReviewing = uiState.reviewingTaskId === task.id;
               return `
                 <div class="gold-subcard rounded-xl p-3 space-y-2">
                   <div class="flex items-start justify-between gap-2">
@@ -1171,13 +1297,61 @@
                     </div>
                     <span class="text-[11px] font-extrabold text-[#E5A926] bg-[#2B2418] px-2 py-0.5 rounded-lg shrink-0">+${task.points}đ</span>
                   </div>
-                  ${task.completedAt ? `<p class="text-[10px] text-emerald-400 font-semibold">✓ Hoàn thành lúc ${task.completedAt} (+${formatVND(task.points * POINT_TO_VND)})</p>` : ''}
-                  ${task.status === 'proposed' && admin ? `
-                    <div class="flex gap-2">
-                      <button data-task-action="approve_proposal" data-task-id="${task.id}" type="button" class="task-action-btn btn-gold flex-1 py-1.5 rounded-lg text-[11px]">✓ Duyệt giao việc</button>
-                      <button data-task-action="reject_proposal" data-task-id="${task.id}" type="button" class="task-action-btn btn-outline-gold flex-1 py-1.5 rounded-lg text-[11px]">Từ chối</button>
+
+                  ${task.completedAt ? `<p class="text-[10px] text-emerald-400 font-semibold">✓ Hoàn thành ${task.completedDate ? task.completedDate + ' • ' : 'lúc '}${task.completedAt} (+${formatVND(task.points * POINT_TO_VND)})</p>` : ''}
+
+                  ${task.status === 'needs_revision' ? `
+                    <div class="bg-amber-950/50 border border-amber-600/60 rounded-xl p-2.5 space-y-2">
+                      <p class="text-[11px] font-bold text-amber-300">✎ Yêu cầu chỉnh sửa trước khi duyệt:</p>
+                      <p class="text-[11px] text-[#F5F1E8]">"${task.revisionNote || 'Vui lòng điều chỉnh lại nội dung hoặc mức điểm phù hợp hơn.'}"</p>
+                      ${(task.assigneeId === me.id || admin) ? `
+                        <form data-resubmit-task="${task.id}" class="resubmit-task-form space-y-1.5 pt-1 border-t border-amber-700/40">
+                          <input name="title" type="text" required value="${task.title.replace(/"/g, '&quot;')}" class="w-full bg-[#13110D] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8]" />
+                          <div class="grid grid-cols-3 gap-1.5">
+                            <select name="points" class="bg-[#13110D] border border-[#3A3122] rounded-lg px-2 py-1.5 text-[11px] text-[#E5A926] font-semibold">
+                              ${[5,10,15,20].map(p => `<option value="${p}" ${task.points === p ? 'selected' : ''}>+${p}đ</option>`).join('')}
+                            </select>
+                            <input name="dueDate" type="date" value="${task.dueDate || todayISO()}" class="bg-[#13110D] border border-[#3A3122] rounded-lg px-2 py-1.5 text-[11px] text-[#D7D0C2]" />
+                            <input name="dueTime" type="time" value="${task.dueTime || '21:00'}" class="bg-[#13110D] border border-[#3A3122] rounded-lg px-2 py-1.5 text-[11px] text-[#E5A926]" />
+                          </div>
+                          <button type="submit" class="btn-gold w-full py-1.5 rounded-lg text-[11px]">Cập nhật &amp; Gửi duyệt lại</button>
+                        </form>
+                      ` : ''}
                     </div>
-                  ` : (task.status === 'assigned' || task.status === 'incomplete' || task.status === 'submitted') && admin ? `
+                  ` : ''}
+
+                  ${task.status === 'rejected' ? `
+                    <div class="bg-rose-950/40 border border-rose-700/50 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <p class="text-[10px] font-bold text-rose-300">✕ Đề xuất bị từ chối</p>
+                        <p class="text-[11px] text-[#D7D0C2]">${task.rejectReason || 'Nhiệm vụ chưa phù hợp.'}</p>
+                      </div>
+                      ${(admin || task.assigneeId === me.id) ? `<button data-task-action="delete_task" data-task-id="${task.id}" type="button" class="task-action-btn text-[10px] px-2 py-1 rounded-lg bg-[#1A1711] border border-[#3A3122] text-[#9E9586] shrink-0">Xóa</button>` : ''}
+                    </div>
+                  ` : ''}
+
+                  ${task.status === 'proposed' && admin ? `
+                    <div class="grid grid-cols-3 gap-1.5">
+                      <button data-task-action="approve_proposal" data-task-id="${task.id}" type="button" class="task-action-btn btn-gold py-1.5 rounded-lg text-[11px]">✓ Duyệt</button>
+                      <button data-open-review="revision" data-task-id="${task.id}" type="button" class="open-review-btn py-1.5 rounded-lg bg-amber-950/70 border border-amber-500/70 text-amber-300 text-[11px] font-bold">✎ Sửa lại</button>
+                      <button data-open-review="reject" data-task-id="${task.id}" type="button" class="open-review-btn py-1.5 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-300 text-[11px] font-bold">✕ Từ chối</button>
+                    </div>
+                    ${isReviewing ? `
+                      <form data-review-form="${task.id}" data-review-mode="${uiState.reviewingTaskAction}" class="review-task-form bg-[#13110D] border border-[#52401E] rounded-xl p-2.5 space-y-2">
+                        <p class="text-[11px] font-bold ${uiState.reviewingTaskAction === 'revision' ? 'text-amber-300' : 'text-rose-300'}">
+                          ${uiState.reviewingTaskAction === 'revision' ? 'Nhập yêu cầu chỉnh sửa gửi thành viên:' : 'Nhập lý do từ chối đề xuất:'}
+                        </p>
+                        <input name="reason" type="text" required placeholder="${uiState.reviewingTaskAction === 'revision' ? 'VD: Giảm còn 10 điểm và ghi rõ hạn hoàn thành...' : 'VD: Nhiệm vụ này là việc cá nhân thường ngày...'}" class="w-full bg-[#1F1B15] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8]" />
+                        <div class="flex gap-1.5">
+                          <button type="submit" class="${uiState.reviewingTaskAction === 'revision' ? 'btn-gold' : 'bg-rose-600 text-white font-bold'} flex-1 py-1.5 rounded-lg text-[11px]">
+                            ${uiState.reviewingTaskAction === 'revision' ? 'Gửi yêu cầu sửa' : 'Xác nhận từ chối'}
+                          </button>
+                          <button type="button" class="cancel-review-btn btn-outline-gold px-3 py-1.5 rounded-lg text-[11px]">Hủy</button>
+                        </div>
+                      </form>
+                    ` : ''}
+                  ` : task.status === 'proposed' ? '<p class="text-[10px] text-amber-300">Đang chờ Quản trị viên duyệt đề xuất...</p>'
+                  : (task.status === 'assigned' || task.status === 'incomplete' || task.status === 'submitted') && admin ? `
                     <div class="flex gap-2">
                       <button data-task-action="mark_completed" data-task-id="${task.id}" type="button" class="task-action-btn flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">✓ Hoàn thành (+${formatVND(task.points * POINT_TO_VND)})</button>
                       <button data-task-action="mark_incomplete" data-task-id="${task.id}" type="button" class="task-action-btn px-3 py-1.5 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-300 text-[11px] font-bold">✕ Chưa đạt</button>
@@ -1190,6 +1364,63 @@
             }).join('')}
           </div>
         </section>
+
+        <!-- Weekly & Monthly Individual Achievement History -->
+        <section class="gold-card rounded-2xl p-3.5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-[#F5F1E8]">Thành Tích Nhiệm Vụ Theo Kỳ</h2>
+              <p class="text-[10px] text-[#9E9586]">Tổng hợp lịch sử hoàn thành từng cá nhân • ${periodLabel}</p>
+            </div>
+            <i data-lucide="award" class="w-4 h-4 text-[#E5A926] shrink-0"></i>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5">
+            <button data-perfperiod="week" type="button" class="perf-period-btn py-1.5 rounded-lg border text-[11px] font-semibold ${uiState.perfPeriod === 'week' ? 'pill-active' : 'pill-idle'}">Tuần này</button>
+            <button data-perfperiod="month" type="button" class="perf-period-btn py-1.5 rounded-lg border text-[11px] font-semibold ${uiState.perfPeriod === 'month' ? 'pill-active' : 'pill-idle'}">Tháng này</button>
+            <button data-perfperiod="all" type="button" class="perf-period-btn py-1.5 rounded-lg border text-[11px] font-semibold ${uiState.perfPeriod === 'all' ? 'pill-active' : 'pill-idle'}">Tất cả</button>
+          </div>
+
+          <div class="space-y-2.5">
+            ${memberStats.map(st => `
+              <div class="gold-subcard rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    ${renderAvatar(st.member, 'w-7 h-7 text-[10px]')}
+                    <div class="min-w-0">
+                      <p class="text-xs font-bold text-[#F5F1E8] truncate">${st.member.name}</p>
+                      <p class="text-[10px] text-[#9E9586]">Hoàn thành: <b class="text-emerald-400">${st.doneTasks.length}/${st.totalApproved}</b> • Tỷ lệ: <b class="text-[#E5A926]">${st.rate}%</b></p>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <p class="text-xs font-extrabold text-emerald-400">+${formatVND(st.cash)}</p>
+                    <p class="text-[10px] text-[#E5A926]">+${st.pts} điểm</p>
+                  </div>
+                </div>
+                ${st.monthlyPerfect ? (st.bonusAwarded ? `
+                  <div class="bg-emerald-950/50 border border-emerald-600/60 rounded-lg px-2.5 py-1.5 text-[10px] text-emerald-300 font-bold">
+                    🏆 Đạt 100% nhiệm vụ tháng ${monthKey} • Đã cộng thưởng +${MONTHLY_PERFECT_BONUS_PTS}đ (${formatVND(MONTHLY_PERFECT_BONUS_PTS * POINT_TO_VND)})!
+                  </div>
+                ` : `
+                  <div class="bg-amber-950/50 border border-[#E5A926]/70 rounded-lg p-2 flex items-center justify-between gap-2">
+                    <span class="text-[10px] text-[#F3BC3E] font-bold">🏆 Đạt 100% tháng ${monthKey}! Thưởng thêm +${MONTHLY_PERFECT_BONUS_PTS}đ</span>
+                    ${admin ? `<button data-claim-monthly-bonus="${st.member.id}" data-month-key="${monthKey}" type="button" class="claim-monthly-bonus-btn btn-gold px-2.5 py-1 rounded-lg text-[10px] shrink-0">🎁 Cộng thưởng</button>` : '<span class="text-[10px] text-[#C8C0B2] shrink-0">Chờ Bố/Mẹ cộng</span>'}
+                  </div>
+                `) : ''}
+                ${st.doneTasks.length > 0 ? `
+                  <div class="space-y-1 pt-1.5 border-t border-[#292218]">
+                    ${st.doneTasks.slice(0, 4).map(dt => `
+                      <div class="flex items-center justify-between text-[10px] text-[#C8C0B2]">
+                        <span class="truncate pr-2">✓ ${dt.title}</span>
+                        <span class="text-[#9E9586] shrink-0">${dt.completedDate || ''} ${dt.completedAt || ''} (+${dt.points}đ)</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : '<p class="text-[10px] text-[#7A7265] pt-1 border-t border-[#292218]">Chưa có nhiệm vụ hoàn thành trong kỳ này.</p>'}
+              </div>
+            `).join('')}
+          </div>
+        </section>
       `;
     }
 
@@ -1197,6 +1428,15 @@
       const me = getCurrentMember();
       const admin = isAdmin(me);
       const approvedMembers = roomData.members.filter(m => m.status === 'approved');
+      const giftPresets = [
+        { name: 'Trà sữa / Đồ uống yêu thích', cost: 45000 },
+        { name: 'Sách / Truyện chọn mua', cost: 100000 },
+        { name: 'Vé xem phim cuối tuần', cost: 150000 },
+        { name: 'Đồ dùng học tập / Thể thao', cost: 200000 }
+      ];
+      const pendingGifts = (roomData.giftRequests || []).filter(g => g.status === 'pending');
+      const historyGifts = (roomData.giftRequests || []).filter(g => g.status !== 'pending');
+
       return `
         <section class="gold-card-accent rounded-2xl p-4 space-y-3">
           <div class="flex items-center justify-between">
@@ -1205,7 +1445,7 @@
           </div>
           <div class="grid grid-cols-2 gap-2">
             ${approvedMembers.map(m => `
-              <div class="gold-subcard rounded-xl p-2.5 space-y-1">
+              <div class="gold-subcard rounded-xl p-2.5 space-y-1 ${m.id === me.id ? 'border-[#E5A926]/70' : ''}">
                 <div class="flex items-center gap-2">
                   ${renderAvatar(m, 'w-6 h-6 text-[9px]')}
                   <span class="text-xs font-bold text-[#F5F1E8] truncate">${m.name}</span>
@@ -1217,17 +1457,98 @@
           </div>
         </section>
 
+        <!-- Gift Redemption & Proposal from Current Fund -->
+        <section class="gold-card-accent rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-[#E5A926]">Đổi Quà &amp; Đề Xuất Đổi Quà</h2>
+              <p class="text-[10px] text-[#9E9586]">Quỹ khả dụng của bạn: <b class="text-emerald-400">${formatVND(me.rewardFund)}</b></p>
+            </div>
+            <i data-lucide="gift" class="w-4 h-4 text-[#E5A926] shrink-0"></i>
+          </div>
+
+          <!-- Quick gift suggestion chips -->
+          <div class="grid grid-cols-2 gap-1.5">
+            ${giftPresets.map(gp => {
+              const canAfford = (me.rewardFund || 0) >= gp.cost;
+              return `
+                <button type="button" data-gift-name="${gp.name}" data-gift-cost="${gp.cost}" class="gift-preset-btn gold-subcard rounded-xl p-2 text-left hover:border-[#E5A926] transition">
+                  <p class="text-[11px] font-bold text-[#F5F1E8] truncate">${gp.name}</p>
+                  <div class="flex items-center justify-between mt-0.5">
+                    <span class="text-[10px] font-extrabold text-[#E5A926]">${formatVND(gp.cost)}</span>
+                    <span class="text-[9px] font-semibold ${canAfford ? 'text-emerald-400' : 'text-[#9E9586]'}">${canAfford ? 'Đủ quỹ' : 'Thiếu ' + formatVND(gp.cost - (me.rewardFund || 0))}</span>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <form id="proposeGiftForm" class="gold-subcard rounded-xl p-3 space-y-2">
+            <p class="text-xs font-bold text-[#F5F1E8]">Đề xuất món quà muốn đổi từ quỹ hiện có</p>
+            <input id="giftNameInput" name="giftName" type="text" required placeholder="Tên món quà / phần thưởng muốn đổi..." class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+            <div class="grid grid-cols-2 gap-2">
+              <input id="giftCostInput" name="cost" type="number" min="1000" step="1000" required placeholder="Giá trị (VNĐ)" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#E5A926] font-bold placeholder-[#7A7265]" />
+              <input name="note" type="text" placeholder="Ghi chú / Lý do..." class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+            </div>
+            <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs">🎁 Gửi đề xuất đổi quà</button>
+          </form>
+
+          ${pendingGifts.length > 0 ? `
+            <div class="space-y-2 pt-1 border-t border-[#292218]">
+              <p class="text-xs font-bold text-[#E5A926]">Yêu cầu đổi quà chờ duyệt (${pendingGifts.length})</p>
+              ${pendingGifts.map(g => {
+                const reqMember = roomData.members.find(x => x.id === g.memberId);
+                const enough = reqMember && (reqMember.rewardFund || 0) >= g.cost;
+                return `
+                  <div class="gold-subcard rounded-xl p-2.5 space-y-2 border-[#C99A2E]/60">
+                    <div class="flex items-start justify-between gap-2 text-xs">
+                      <div class="min-w-0">
+                        <p class="font-bold text-[#F5F1E8]">🎁 ${g.giftName}</p>
+                        <p class="text-[10px] text-[#9E9586]">${reqMember ? reqMember.name : ''} • ${g.time}${g.note ? ' • ' + g.note : ''}</p>
+                        <p class="text-[10px] ${enough ? 'text-emerald-400' : 'text-rose-400'}">Quỹ hiện tại: ${reqMember ? formatVND(reqMember.rewardFund) : '0đ'}</p>
+                      </div>
+                      <span class="font-extrabold text-[#E5A926] shrink-0">${formatVND(g.cost)}</span>
+                    </div>
+                    ${admin ? `
+                      <div class="flex gap-2">
+                        <button data-gift-action="approve" data-gift-id="${g.id}" type="button" class="gift-action-btn flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">✓ Duyệt &amp; Trừ quỹ</button>
+                        <button data-gift-action="reject" data-gift-id="${g.id}" type="button" class="gift-action-btn px-3 py-1.5 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-300 text-[11px] font-bold">Từ chối</button>
+                      </div>
+                    ` : '<p class="text-[10px] text-amber-300">Đang chờ Quản trị viên duyệt đổi quà...</p>'}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          ${historyGifts.length > 0 ? `
+            <div class="space-y-1.5 pt-1 border-t border-[#292218]">
+              <p class="text-[11px] font-bold text-[#9E9586]">Quà đã xử lý gần đây</p>
+              ${historyGifts.slice(0, 5).map(g => {
+                const reqMember = roomData.members.find(x => x.id === g.memberId);
+                return `
+                  <div class="flex items-center justify-between text-[11px] bg-[#14120E] rounded-lg px-2.5 py-1.5">
+                    <span class="truncate pr-2 text-[#D7D0C2]">${g.status === 'approved' ? '✓' : '✕'} ${g.giftName} (${reqMember ? reqMember.name : ''})</span>
+                    <span class="${g.status === 'approved' ? 'text-emerald-400' : 'text-rose-400'} font-bold shrink-0">${g.status === 'approved' ? '-' + formatVND(g.cost) : 'Từ chối'}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </section>
+
         <section class="gold-card rounded-2xl p-4 space-y-2.5">
-          <h2 class="text-sm font-bold text-[#F5F1E8]">Lịch sử Cộng Thưởng Nhiệm Vụ</h2>
-          ${roomData.rewardLedger.length === 0 ? '<p class="text-xs text-[#7A7265]">Chưa có giao dịch thưởng nào.</p>' : roomData.rewardLedger.slice(0, 8).map(r => {
+          <h2 class="text-sm font-bold text-[#F5F1E8]">Lịch sử Quỹ Thưởng &amp; Đổi Quà</h2>
+          ${roomData.rewardLedger.length === 0 ? '<p class="text-xs text-[#7A7265]">Chưa có giao dịch nào.</p>' : roomData.rewardLedger.slice(0, 10).map(r => {
             const m = roomData.members.find(x => x.id === r.memberId);
+            const isOut = r.amount < 0;
             return `
               <div class="gold-subcard rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
                 <div class="min-w-0">
                   <p class="font-semibold text-[#F5F1E8] truncate">${r.taskTitle}</p>
                   <p class="text-[10px] text-[#9E9586]">${m ? m.name : ''} • ${r.time}</p>
                 </div>
-                <span class="font-extrabold text-emerald-400 shrink-0">+${formatVND(r.amount)}</span>
+                <span class="font-extrabold ${isOut ? 'text-amber-400' : 'text-emerald-400'} shrink-0">${isOut ? '-' + formatVND(Math.abs(r.amount)) : '+' + formatVND(r.amount)}</span>
               </div>
             `;
           }).join('')}
@@ -1310,6 +1631,63 @@
     }
 
     function bindAppHandlers() {
+      const toggleSharedBtn = document.getElementById('toggleSharedTaskFormBtn');
+      if (toggleSharedBtn) {
+        toggleSharedBtn.addEventListener('click', () => {
+          uiState.showSharedTaskForm = !uiState.showSharedTaskForm;
+          renderApp();
+        });
+      }
+
+      const createSharedTaskForm = document.getElementById('createSharedTaskForm');
+      if (createSharedTaskForm) {
+        createSharedTaskForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          const me = getCurrentMember();
+          const title = createSharedTaskForm.elements.title.value.trim();
+          const schedule = createSharedTaskForm.elements.schedule.value.trim();
+          const note = createSharedTaskForm.elements.note.value.trim();
+          roomData.sharedTasks.unshift({
+            id: 'st_' + Date.now(),
+            title,
+            schedule,
+            note,
+            creatorId: me.id,
+            joinedIds: [me.id],
+            status: 'active',
+            createdAt: nowHM()
+          });
+          uiState.showSharedTaskForm = false;
+          addAudit(me.name, `Ghim việc chung gia đình: "${title}" (${schedule}).`);
+          pushFamilyNotification('Việc chung gia đình mới', `${title} • ${schedule}`);
+          await pushRoomToSupabase();
+          showToast('Đã ghim thông báo Việc chung lên Trang chủ!');
+          renderApp();
+        });
+      }
+
+      document.querySelectorAll('.shared-task-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const st = (roomData.sharedTasks || []).find(x => x.id === btn.dataset.sharedId);
+          if (!st) return;
+          const me = getCurrentMember();
+          if (btn.dataset.sharedAction === 'toggle_join') {
+            if (!Array.isArray(st.joinedIds)) st.joinedIds = [];
+            if (st.joinedIds.includes(me.id)) st.joinedIds = st.joinedIds.filter(id => id !== me.id);
+            else st.joinedIds.push(me.id);
+            showToast(st.joinedIds.includes(me.id) ? 'Đã xác nhận chung tay!' : 'Đã hủy xác nhận.');
+          } else if (btn.dataset.sharedAction === 'done') {
+            st.status = 'done';
+            roomData.coopPoints += 15;
+            addAudit(me.name, `Hoàn thành việc chung gia đình: "${st.title}" (+15đ Nhà Vui Chung).`);
+            pushFamilyNotification('Hoàn thành việc chung!', `"${st.title}" đã hoàn tất (+15đ chung).`);
+            showToast('Tuyệt vời! Đã hoàn thành việc chung (+15đ chung).');
+          }
+          await pushRoomToSupabase();
+          renderApp();
+        });
+      });
+
       const myMoodForm = document.getElementById('myMoodForm');
       if (myMoodForm) {
         myMoodForm.addEventListener('submit', async e => {
@@ -1424,16 +1802,19 @@
           const title = createTaskForm.elements.title.value.trim();
           const points = parseInt(createTaskForm.elements.points.value, 10) || 10;
           const assigneeId = admin ? createTaskForm.elements.assigneeId.value : me.id;
-          const dVal = createTaskForm.elements.dueDate.value || 'Hôm nay';
+          const dVal = createTaskForm.elements.dueDate.value || todayISO();
           const tVal = createTaskForm.elements.dueTime.value || '21:00';
           roomData.tasks.unshift({
             id: 't_' + Date.now(),
             title,
             assigneeId,
             points,
+            dueDate: dVal,
+            dueTime: tVal,
             dueLabel: `${dVal} • ${tVal}`,
             status: admin ? 'assigned' : 'proposed',
-            completedAt: null
+            completedAt: null,
+            completedDate: null
           });
           const target = roomData.members.find(m => m.id === assigneeId);
           addAudit(me.name, `${admin ? 'Giao' : 'Đề xuất'} nhiệm vụ "${title}" (+${points}đ).`);
@@ -1444,32 +1825,216 @@
         });
       }
 
+      document.querySelectorAll('.open-review-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tid = btn.dataset.taskId;
+          const mode = btn.dataset.openReview;
+          if (uiState.reviewingTaskId === tid && uiState.reviewingTaskAction === mode) {
+            uiState.reviewingTaskId = null;
+            uiState.reviewingTaskAction = null;
+          } else {
+            uiState.reviewingTaskId = tid;
+            uiState.reviewingTaskAction = mode;
+          }
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll('.cancel-review-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          uiState.reviewingTaskId = null;
+          uiState.reviewingTaskAction = null;
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll('.review-task-form').forEach(form => {
+        form.addEventListener('submit', async e => {
+          e.preventDefault();
+          const task = roomData.tasks.find(t => t.id === form.dataset.reviewForm);
+          if (!task) return;
+          const mode = form.dataset.reviewMode;
+          const reason = form.elements.reason.value.trim();
+          const target = roomData.members.find(m => m.id === task.assigneeId);
+          if (mode === 'revision') {
+            task.status = 'needs_revision';
+            task.revisionNote = reason;
+            addAudit(getCurrentMember().name, `Yêu cầu sửa nhiệm vụ "${task.title}": ${reason}`);
+            pushFamilyNotification('Yêu cầu chỉnh sửa nhiệm vụ', `"${task.title}" (${target ? target.name : ''}): ${reason}`);
+            showToast('Đã gửi yêu cầu chỉnh sửa lại!');
+          } else {
+            task.status = 'rejected';
+            task.rejectReason = reason;
+            addAudit(getCurrentMember().name, `Từ chối đề xuất "${task.title}": ${reason}`);
+            pushFamilyNotification('Từ chối đề xuất nhiệm vụ', `"${task.title}": ${reason}`);
+            showToast('Đã từ chối đề xuất nhiệm vụ.');
+          }
+          uiState.reviewingTaskId = null;
+          uiState.reviewingTaskAction = null;
+          await pushRoomToSupabase();
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll('.resubmit-task-form').forEach(form => {
+        form.addEventListener('submit', async e => {
+          e.preventDefault();
+          const task = roomData.tasks.find(t => t.id === form.dataset.resubmitTask);
+          if (!task) return;
+          task.title = form.elements.title.value.trim();
+          task.points = parseInt(form.elements.points.value, 10) || task.points;
+          task.dueDate = form.elements.dueDate.value || todayISO();
+          task.dueTime = form.elements.dueTime.value || '21:00';
+          task.dueLabel = `${task.dueDate} • ${task.dueTime}`;
+          task.status = 'proposed';
+          addAudit(getCurrentMember().name, `Chỉnh sửa & gửi duyệt lại nhiệm vụ "${task.title}" (+${task.points}đ).`);
+          pushFamilyNotification('Gửi duyệt lại nhiệm vụ', `${getCurrentMember().name} đã chỉnh sửa "${task.title}" (+${task.points}đ).`);
+          await pushRoomToSupabase();
+          showToast('Đã cập nhật và gửi duyệt lại!');
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll('.perf-period-btn').forEach(btn => {
+        btn.addEventListener('click', () => { uiState.perfPeriod = btn.dataset.perfperiod; renderApp(); });
+      });
+
+      document.querySelectorAll('.claim-monthly-bonus-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const mid = btn.dataset.claimMonthlyBonus;
+          const mKey = btn.dataset.monthKey;
+          const bonusKey = `${mKey}:${mid}`;
+          if (roomData.monthlyBonuses[bonusKey]) return;
+          const target = roomData.members.find(m => m.id === mid);
+          if (!target) return;
+          const amt = MONTHLY_PERFECT_BONUS_PTS * POINT_TO_VND;
+          target.score += MONTHLY_PERFECT_BONUS_PTS;
+          target.rewardFund += amt;
+          roomData.coopPoints += MONTHLY_PERFECT_BONUS_PTS;
+          roomData.monthlyBonuses[bonusKey] = { pts: MONTHLY_PERFECT_BONUS_PTS, amount: amt, awardedAt: `${todayISO()} • ${nowHM()}` };
+          roomData.rewardLedger.unshift({
+            id: 'rl_' + Date.now(),
+            memberId: target.id,
+            time: `${todayISO()} • ${nowHM()}`,
+            taskTitle: `Thưởng hoàn thành 100% nhiệm vụ tháng ${mKey}`,
+            amount: amt
+          });
+          addAudit(getCurrentMember().name, `Cộng thưởng hoàn thành 100% tháng ${mKey} (+${MONTHLY_PERFECT_BONUS_PTS}đ / +${formatVND(amt)}) cho ${target.name}.`);
+          pushFamilyNotification('Thưởng 100% nhiệm vụ tháng!', `${target.name} xuất sắc đạt 100% tháng ${mKey}, nhận thêm +${MONTHLY_PERFECT_BONUS_PTS}đ (${formatVND(amt)})!`);
+          await pushRoomToSupabase();
+          showToast(`🏆 Đã cộng thưởng 100% tháng (+${formatVND(amt)}) cho ${target.name}!`);
+          renderApp();
+        });
+      });
+
       document.querySelectorAll('.task-action-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
           const task = roomData.tasks.find(t => t.id === btn.dataset.taskId);
           if (!task) return;
           const act = btn.dataset.taskAction;
           const target = roomData.members.find(m => m.id === task.assigneeId);
-          if (act === 'approve_proposal') task.status = 'assigned';
-          else if (act === 'reject_proposal') roomData.tasks = roomData.tasks.filter(t => t.id !== task.id);
-          else if (act === 'submit_done') {
+          if (act === 'approve_proposal') {
+            task.status = 'assigned';
+            task.revisionNote = '';
+            pushFamilyNotification('Đã duyệt nhiệm vụ', `"${task.title}" đã được giao cho ${target ? target.name : ''}.`);
+            showToast('Đã duyệt và giao nhiệm vụ!');
+          } else if (act === 'delete_task') {
+            roomData.tasks = roomData.tasks.filter(t => t.id !== task.id);
+            showToast('Đã xóa mục bị từ chối.');
+          } else if (act === 'submit_done') {
             task.status = 'submitted';
             pushFamilyNotification('Chờ đánh giá nhiệm vụ', `${target ? target.name : ''} đã báo xong "${task.title}".`);
           } else if (act === 'mark_completed' && task.status !== 'completed') {
             task.status = 'completed';
             task.completedAt = nowHM();
+            task.completedDate = todayISO();
             if (target) {
               const amt = task.points * POINT_TO_VND;
               target.score += task.points;
               target.rewardFund += amt;
               roomData.coopPoints += task.points;
-              roomData.rewardLedger.unshift({ id: 'rl_' + Date.now(), memberId: target.id, time: nowHM(), taskTitle: task.title, amount: amt });
+              roomData.rewardLedger.unshift({ id: 'rl_' + Date.now(), memberId: target.id, time: `${todayISO()} • ${nowHM()}`, taskTitle: task.title, amount: amt });
               addAudit(getCurrentMember().name, `Xác nhận hoàn thành "${task.title}" → +${formatVND(amt)} cho ${target.name}.`);
               showToast(`✓ Hoàn thành! Cộng +${formatVND(amt)} vào quỹ ${target.name}.`);
             }
           } else if (act === 'mark_incomplete') {
             task.status = 'incomplete';
+            task.completedDate = todayISO();
             showToast('Đã đánh dấu Chưa đạt.');
+          }
+          await pushRoomToSupabase();
+          renderApp();
+        });
+      });
+
+      // Gift Redemption Handlers
+      document.querySelectorAll('.gift-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const nameIn = document.getElementById('giftNameInput');
+          const costIn = document.getElementById('giftCostInput');
+          if (nameIn) nameIn.value = btn.dataset.giftName;
+          if (costIn) costIn.value = btn.dataset.giftCost;
+          showToast('Đã điền gợi ý quà! Bấm "Gửi đề xuất đổi quà".');
+        });
+      });
+
+      const proposeGiftForm = document.getElementById('proposeGiftForm');
+      if (proposeGiftForm) {
+        proposeGiftForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          const me = getCurrentMember();
+          const giftName = proposeGiftForm.elements.giftName.value.trim();
+          const cost = parseInt(proposeGiftForm.elements.cost.value, 10) || 0;
+          const note = proposeGiftForm.elements.note.value.trim();
+          if (cost <= 0) { showToast('Giá trị quà cần lớn hơn 0đ.'); return; }
+          if (cost > (me.rewardFund || 0)) {
+            showToast(`Quỹ hiện có (${formatVND(me.rewardFund)}) chưa đủ để đổi món quà ${formatVND(cost)}.`);
+            return;
+          }
+          roomData.giftRequests.unshift({
+            id: 'gr_' + Date.now(),
+            memberId: me.id,
+            giftName,
+            cost,
+            note,
+            status: 'pending',
+            time: `${todayISO()} • ${nowHM()}`
+          });
+          addAudit(me.name, `Đề xuất đổi quà "${giftName}" (${formatVND(cost)}) từ quỹ cá nhân.`);
+          pushFamilyNotification('Đề xuất đổi quà mới', `${me.name} muốn đổi "${giftName}" (${formatVND(cost)}).`);
+          await pushRoomToSupabase();
+          showToast('Đã gửi đề xuất đổi quà chờ Quản trị viên duyệt!');
+          renderApp();
+        });
+      }
+
+      document.querySelectorAll('.gift-action-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const g = (roomData.giftRequests || []).find(x => x.id === btn.dataset.giftId);
+          if (!g || g.status !== 'pending') return;
+          const reqMember = roomData.members.find(x => x.id === g.memberId);
+          if (btn.dataset.giftAction === 'approve') {
+            if (!reqMember || (reqMember.rewardFund || 0) < g.cost) {
+              showToast('Quỹ của thành viên hiện không đủ để trừ.');
+              return;
+            }
+            reqMember.rewardFund -= g.cost;
+            g.status = 'approved';
+            roomData.rewardLedger.unshift({
+              id: 'rl_' + Date.now(),
+              memberId: reqMember.id,
+              time: `${todayISO()} • ${nowHM()}`,
+              taskTitle: `Đổi quà: ${g.giftName}`,
+              amount: -g.cost
+            });
+            addAudit(getCurrentMember().name, `Duyệt đổi quà "${g.giftName}" (-${formatVND(g.cost)}) cho ${reqMember.name}.`);
+            pushFamilyNotification('Đã duyệt đổi quà!', `"${g.giftName}" của ${reqMember.name} đã được duyệt (-${formatVND(g.cost)}).`);
+            showToast(`✓ Đã duyệt đổi quà & trừ ${formatVND(g.cost)} từ quỹ ${reqMember.name}.`);
+          } else {
+            g.status = 'rejected';
+            addAudit(getCurrentMember().name, `Từ chối đề xuất đổi quà "${g.giftName}" của ${reqMember ? reqMember.name : ''}.`);
+            pushFamilyNotification('Từ chối đổi quà', `Đề xuất "${g.giftName}" chưa được duyệt.`);
+            showToast('Đã từ chối yêu cầu đổi quà.');
           }
           await pushRoomToSupabase();
           renderApp();
