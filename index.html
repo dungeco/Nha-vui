@@ -406,6 +406,55 @@
       if (!Array.isArray(roomData.giftRequests)) roomData.giftRequests = [];
       if (!roomData.monthlyBonuses || typeof roomData.monthlyBonuses !== 'object') roomData.monthlyBonuses = {};
     }
+    function addDaysISO(days) {
+      const d = new Date();
+      d.setDate(d.getDate() + days);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    function getUpcomingDowISO(targetDow) {
+      const d = new Date();
+      let diff = (targetDow - d.getDay() + 7) % 7;
+      if (diff === 0) diff = 0; // hôm nay nếu trùng thứ
+      return addDaysISO(diff);
+    }
+    function formatShortViDate(isoStr) {
+      if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || '';
+      const [y, m, d] = isoStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      const dows = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+      return `${dows[dt.getDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+    }
+    function addMonthsMMYYYY(months) {
+      const d = new Date();
+      d.setMonth(d.getMonth() + months);
+      return `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    }
+    function endOfYearMMYYYY() {
+      return `12/${new Date().getFullYear()}`;
+    }
+    function getSmartDefaultSharedSlot() {
+      const hr = new Date().getHours();
+      if (hr < 11) return { dayKey: 'today', dateISO: todayISO(), time: '11:30' };
+      if (hr < 17) return { dayKey: 'today', dateISO: todayISO(), time: '17:30' };
+      if (hr < 20) return { dayKey: 'today', dateISO: todayISO(), time: '19:30' };
+      return { dayKey: 'tomorrow', dateISO: addDaysISO(1), time: '08:00' };
+    }
+    function buildSharedScheduleLabel(dayKey, customDate, timeStr) {
+      const t = (timeStr || '19:30').trim();
+      if (dayKey === 'daily') return `Hàng ngày • ${t}`;
+      if (dayKey === 'weekend') return `Cuối tuần • ${t}`;
+      const iso = dayKey === 'today' ? todayISO()
+        : dayKey === 'tomorrow' ? addDaysISO(1)
+        : dayKey === 'sat' ? getUpcomingDowISO(6)
+        : dayKey === 'sun' ? getUpcomingDowISO(0)
+        : (customDate || todayISO());
+      if (iso === todayISO()) return `Hôm nay (${formatShortViDate(iso)}) • ${t}`;
+      if (iso === addDaysISO(1)) return `Ngày mai (${formatShortViDate(iso)}) • ${t}`;
+      return `${formatShortViDate(iso)} • ${t}`;
+    }
     function formatVND(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }
     function getDeviceId() {
       let id = '';
@@ -559,6 +608,7 @@
 
     async function pushRoomToSupabase() {
       if (!roomData) return false;
+      ensureRoomDataShape();
       const nowIso = new Date().toISOString();
       roomData._updatedAt = nowIso;
       try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
@@ -617,6 +667,7 @@
         const seen = getSeenNotifIds();
         const newUnread = (remote.notifications || []).filter(n => n.unread && !seen.has(n.id));
         roomData = remote;
+        ensureRoomDataShape();
         lastSyncedAt = remoteTime;
         try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
 
@@ -632,7 +683,7 @@
           showToast('Đã đồng bộ dữ liệu mới nhất từ Supabase!');
         }
 
-        if (!isUserTyping()) {
+        if (!isUserTyping() && !uiState.showSharedTaskForm && !uiState.reviewingTaskId && !uiState.reportingMilestoneKey) {
           renderApp();
         }
       } finally {
@@ -651,7 +702,7 @@
       try {
         const r = JSON.parse(localStorage.getItem(LOCAL_ROOM_KEY) || 'null');
         const s = JSON.parse(localStorage.getItem(LOCAL_SESSION_KEY) || 'null');
-        if (r && r.roomCode) roomData = r;
+        if (r && r.roomCode) { roomData = r; ensureRoomDataShape(); }
         if (s && s.memberId) session = s;
       } catch (e) {}
     }
@@ -663,6 +714,33 @@
 
     function isAdmin(member = getCurrentMember()) {
       return member && member.role === 'admin';
+    }
+    function getMemberFamilyRole(m) {
+      if (!m) return 'child';
+      if (m.familyRole === 'father' || m.familyRole === 'mother' || m.familyRole === 'child') return m.familyRole;
+      const n = String(m.name || '').trim().toLowerCase();
+      if (/^(mẹ|me|má|ma)(\s|$)/.test(n)) return 'mother';
+      if (/^(bố|bo|ba|cha)(\s|$)/.test(n) || m.role === 'admin') return 'father';
+      return 'child';
+    }
+    function getFamilyRoleLabel(m) {
+      const r = getMemberFamilyRole(m);
+      if (r === 'father') return 'Bố';
+      if (r === 'mother') return 'Mẹ';
+      return 'Thành viên';
+    }
+    function isParentApprover(member = getCurrentMember()) {
+      if (!member) return false;
+      const fr = getMemberFamilyRole(member);
+      return member.role === 'admin' || fr === 'father' || fr === 'mother';
+    }
+    function canConfirmGift(member, giftReq) {
+      if (!member || !isParentApprover(member)) return false;
+      if (!giftReq || !giftReq.targetApprover || giftReq.targetApprover === 'both') return true;
+      const fr = getMemberFamilyRole(member);
+      if (giftReq.targetApprover === 'father') return fr === 'father' || member.role === 'admin';
+      if (giftReq.targetApprover === 'mother') return fr === 'mother' || member.role === 'admin';
+      return true;
     }
 
     function addAudit(actor, action) {
@@ -827,7 +905,7 @@
 
           if (isSupaConfigured()) {
             const remote = await pullRoomFromSupabase(code);
-            if (remote) roomData = remote;
+            if (remote) { roomData = remote; ensureRoomDataShape(); }
             else if (lastSupaError) {
               showToast(lastSupaError + ' — kiểm tra kết nối Supabase bên dưới.');
               return;
@@ -942,7 +1020,7 @@
 
           if (isSupaConfigured()) {
             const remote = await pullRoomFromSupabase(code);
-            if (remote) roomData = remote;
+            if (remote) { roomData = remote; ensureRoomDataShape(); }
             else if (lastSupaError) {
               showToast(lastSupaError);
               return;
@@ -996,8 +1074,23 @@
       const approvedMembers = roomData.members.filter(m => m.status === 'approved');
       const coopPct = Math.min(100, Math.round((roomData.coopPoints / (roomData.coopGoal || 200)) * 100));
       const activeShared = (roomData.sharedTasks || []).filter(s => s.status !== 'done');
+      const pendingGiftsForMe = isParentApprover(me)
+        ? (roomData.giftRequests || []).filter(g => g.status === 'pending' && canConfirmGift(me, g))
+        : [];
 
       return `
+        ${pendingGiftsForMe.length > 0 ? `
+          <button type="button" id="jumpToPendingGiftsBtn" class="w-full text-left rounded-2xl p-3 bg-gradient-to-r from-[#2A200E] to-[#1A150C] border border-[#E5A926]/80 flex items-center justify-between gap-2 shadow-md">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#E5A926]/20 border border-[#E5A926]/60 text-[#F3BC3E] flex items-center justify-center shrink-0 text-sm">🎁</span>
+              <div class="min-w-0">
+                <p class="text-xs font-extrabold text-[#F3BC3E]">Có ${pendingGiftsForMe.length} đề xuất đổi quà chờ xác nhận</p>
+                <p class="text-[10px] text-[#C8C0B2] truncate">Bấm để ${getFamilyRoleLabel(me)} kiểm tra, xác nhận &amp; trừ quỹ</p>
+              </div>
+            </div>
+            <span class="btn-gold px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0">Xem ngay</span>
+          </button>
+        ` : ''}
         <!-- Pinned Shared Family Task Notice Banner -->
         <section class="rounded-2xl p-3.5 space-y-2.5 bg-gradient-to-br from-[#261E0F] via-[#1A150C] to-[#14110B] border border-[#E5A926]/80 shadow-lg">
           <div class="flex items-center justify-between gap-2">
@@ -1015,16 +1108,55 @@
             </button>
           </div>
 
-          ${uiState.showSharedTaskForm ? `
-            <form id="createSharedTaskForm" class="bg-[#12100C] border border-[#4D3E24] rounded-xl p-2.5 space-y-2">
-              <input name="title" type="text" required placeholder="Tên việc chung (VD: Tổng vệ sinh nhà đón cuối tuần)..." class="w-full bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
-              <div class="grid grid-cols-2 gap-2">
-                <input name="schedule" type="text" required placeholder="Thời gian (VD: 09:00 Chủ nhật)" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#E5A926] font-semibold placeholder-[#7A7265]" />
-                <input name="note" type="text" placeholder="Ghi chú ngắn (tuỳ chọn)" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+          ${uiState.showSharedTaskForm ? (() => {
+            const defSlot = getSmartDefaultSharedSlot();
+            const defLabel = buildSharedScheduleLabel(defSlot.dayKey, defSlot.dateISO, defSlot.time);
+            return `
+            <form id="createSharedTaskForm" data-day-key="${defSlot.dayKey}" class="bg-[#12100C] border border-[#4D3E24] rounded-xl p-3 space-y-2.5">
+              <input name="title" type="text" required placeholder="Tên việc chung (VD: Tổng vệ sinh nhà đón cuối tuần)..." class="w-full bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-bold text-[#C8C0B2] uppercase tracking-wider">⚡ Chọn nhanh ngày</span>
+                  <span class="text-[10px] text-[#9E9586]">1 chạm</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button type="button" data-shared-day="today" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold ${defSlot.dayKey === 'today' ? 'pill-active' : 'pill-idle'}">Hôm nay</button>
+                  <button type="button" data-shared-day="tomorrow" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold ${defSlot.dayKey === 'tomorrow' ? 'pill-active' : 'pill-idle'}">Ngày mai</button>
+                  <button type="button" data-shared-day="sat" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold pill-idle">Thứ 7</button>
+                  <button type="button" data-shared-day="sun" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold pill-idle">Chủ nhật</button>
+                  <button type="button" data-shared-day="daily" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold pill-idle">Hàng ngày</button>
+                  <button type="button" data-shared-day="custom" class="shared-day-pill py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold pill-idle">📅 Khác</button>
+                </div>
+                <input name="customDate" type="date" value="${defSlot.dateISO}" class="hidden w-full bg-[#1A1711] border border-[#4D3E24] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8]" />
               </div>
-              <button type="submit" class="btn-gold w-full py-1.5 rounded-lg text-xs">Ghim thông báo lên Trang chủ</button>
+
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-bold text-[#C8C0B2] uppercase tracking-wider">⏰ Chọn nhanh khung giờ</span>
+                  <input name="customTime" type="time" value="${defSlot.time}" class="bg-[#1A1711] border border-[#4D3E24] rounded-lg px-2 py-0.5 text-[11px] text-[#E5A926] font-bold" />
+                </div>
+                <div class="grid grid-cols-5 gap-1">
+                  ${[
+                    { t: '08:00', lbl: '08:00' },
+                    { t: '11:30', lbl: '11:30' },
+                    { t: '17:30', lbl: '17:30' },
+                    { t: '19:30', lbl: '19:30' },
+                    { t: '21:00', lbl: '21:00' }
+                  ].map(slot => `
+                    <button type="button" data-shared-time="${slot.t}" class="shared-time-pill py-1.5 rounded-lg border text-[11px] font-bold ${defSlot.time === slot.t ? 'pill-active' : 'pill-idle'}">${slot.lbl}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-1.5">
+                <input name="schedule" type="text" required value="${defLabel}" placeholder="Thời gian thực hiện..." class="w-full bg-[#1F1A10] border border-[#E5A926]/60 rounded-lg px-2.5 py-1.5 text-xs text-[#F3BC3E] font-bold placeholder-[#7A7265]" />
+                <input name="note" type="text" placeholder="Ghi chú ngắn (tuỳ chọn)" class="w-full bg-[#1A1711] border border-[#3A3122] rounded-lg px-2.5 py-1.5 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+              </div>
+              <button type="submit" class="btn-gold w-full py-2 rounded-lg text-xs font-extrabold">Ghim thông báo lên Trang chủ</button>
             </form>
-          ` : ''}
+            `;
+          })() : ''}
 
           ${activeShared.length === 0 ? `
             <p class="text-[11px] text-[#9E9586] bg-[#14110B]/80 border border-[#2D2417] rounded-xl px-3 py-2">
@@ -1142,7 +1274,14 @@
             <input name="milestoneTitle" type="text" required placeholder="Tên chặng 1 (VD: Hoàn thành 50% lộ trình)..." class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             <div class="grid grid-cols-2 gap-2">
               <input name="condition" type="text" required placeholder="Điều kiện báo cáo..." class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
-              <input name="deadline" type="text" required value="06/2027" placeholder="Hạn (VD: 06/2027)" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#E5A926] font-semibold" />
+              <input name="deadline" type="text" required value="${addMonthsMMYYYY(6)}" placeholder="Hạn (VD: 06/2027)" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#E5A926] font-semibold" />
+            </div>
+            <div class="grid grid-cols-5 gap-1">
+              <button type="button" data-goal-deadline="${addMonthsMMYYYY(0)}" class="goal-deadline-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">Tháng này</button>
+              <button type="button" data-goal-deadline="${addMonthsMMYYYY(3)}" class="goal-deadline-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">+3 tháng</button>
+              <button type="button" data-goal-deadline="${addMonthsMMYYYY(6)}" class="goal-deadline-pill py-1 rounded-lg border text-[10px] font-semibold pill-active">+6 tháng</button>
+              <button type="button" data-goal-deadline="${endOfYearMMYYYY()}" class="goal-deadline-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">Cuối năm</button>
+              <button type="button" data-goal-deadline="${addMonthsMMYYYY(12)}" class="goal-deadline-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">+1 năm</button>
             </div>
             <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs">Tạo Mục tiêu lớn</button>
           </form>
@@ -1274,9 +1413,28 @@
                 <option value="20">+20 điểm (40.000đ)</option>
               </select>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <input name="dueDate" type="date" value="${todayISO()}" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-2.5 py-2 text-xs text-[#D7D0C2]" />
-              <input name="dueTime" type="time" value="21:00" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-2.5 py-2 text-xs text-[#E5A926] font-semibold" />
+            <div class="bg-[#110F0B] border border-[#2F281C] rounded-xl p-2 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold text-[#C8C0B2]">⚡ Chọn nhanh hạn hoàn thành</span>
+                <span class="text-[10px] text-[#9E9586]">Bấm 1 chạm</span>
+              </div>
+              <div class="grid grid-cols-3 gap-1">
+                <button type="button" data-task-day="${todayISO()}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-active">Hôm nay</button>
+                <button type="button" data-task-day="${addDaysISO(1)}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">Ngày mai</button>
+                <button type="button" data-task-day="${getUpcomingDowISO(6)}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">Thứ 7</button>
+                <button type="button" data-task-day="${getUpcomingDowISO(0)}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">Chủ nhật</button>
+                <button type="button" data-task-day="${addDaysISO(3)}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">+3 ngày</button>
+                <button type="button" data-task-day="${addDaysISO(7)}" class="task-day-pill py-1 rounded-lg border text-[10px] font-semibold pill-idle">+7 ngày</button>
+              </div>
+              <div class="grid grid-cols-6 gap-1">
+                ${['08:00', '12:00', '17:30', '19:30', '21:00', '22:00'].map(t => `
+                  <button type="button" data-task-time="${t}" class="task-time-pill py-1 rounded-lg border text-[10px] font-bold ${t === '21:00' ? 'pill-active' : 'pill-idle'}">${t}</button>
+                `).join('')}
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+                <input name="dueDate" type="date" value="${todayISO()}" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2 py-1.5 text-xs text-[#D7D0C2]" />
+                <input name="dueTime" type="time" value="21:00" class="bg-[#1A1711] border border-[#3A3122] rounded-lg px-2 py-1.5 text-xs text-[#E5A926] font-semibold" />
+              </div>
             </div>
             <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs">${admin ? '+ Giao nhiệm vụ' : '+ Gửi đề xuất'}</button>
           </form>
@@ -1483,38 +1641,57 @@
             }).join('')}
           </div>
 
-          <form id="proposeGiftForm" class="gold-subcard rounded-xl p-3 space-y-2">
+          <form id="proposeGiftForm" class="gold-subcard rounded-xl p-3 space-y-2.5">
             <p class="text-xs font-bold text-[#F5F1E8]">Đề xuất món quà muốn đổi từ quỹ hiện có</p>
             <input id="giftNameInput" name="giftName" type="text" required placeholder="Tên món quà / phần thưởng muốn đổi..." class="w-full bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             <div class="grid grid-cols-2 gap-2">
               <input id="giftCostInput" name="cost" type="number" min="1000" step="1000" required placeholder="Giá trị (VNĐ)" class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#E5A926] font-bold placeholder-[#7A7265]" />
               <input name="note" type="text" placeholder="Ghi chú / Lý do..." class="bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
             </div>
-            <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs">🎁 Gửi đề xuất đổi quà</button>
+            <div class="space-y-1">
+              <p class="text-[10px] font-bold text-[#C8C0B2]">📩 Gửi để ai xác nhận? <span class="text-[#9E9586] font-normal">(Tiền chỉ trừ sau khi được xác nhận)</span></p>
+              <input type="hidden" name="targetApprover" value="both" />
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-gift-target="both" class="gift-target-pill py-1.5 rounded-lg border text-[11px] font-bold pill-active">👨‍👩 Bố hoặc Mẹ</button>
+                <button type="button" data-gift-target="father" class="gift-target-pill py-1.5 rounded-lg border text-[11px] font-bold pill-idle">👨 Gửi Bố</button>
+                <button type="button" data-gift-target="mother" class="gift-target-pill py-1.5 rounded-lg border text-[11px] font-bold pill-idle">👩 Gửi Mẹ</button>
+              </div>
+            </div>
+            <button type="submit" class="btn-gold w-full py-2 rounded-xl text-xs font-extrabold">🎁 Gửi Bố/Mẹ xác nhận đổi quà</button>
           </form>
 
           ${pendingGifts.length > 0 ? `
             <div class="space-y-2 pt-1 border-t border-[#292218]">
-              <p class="text-xs font-bold text-[#E5A926]">Yêu cầu đổi quà chờ duyệt (${pendingGifts.length})</p>
+              <p class="text-xs font-bold text-[#E5A926]">Đề xuất đổi quà chờ Bố/Mẹ xác nhận (${pendingGifts.length})</p>
               ${pendingGifts.map(g => {
                 const reqMember = roomData.members.find(x => x.id === g.memberId);
-                const enough = reqMember && (reqMember.rewardFund || 0) >= g.cost;
+                const curFund = reqMember ? (reqMember.rewardFund || 0) : 0;
+                const enough = reqMember && curFund >= g.cost;
+                const remainAfter = Math.max(0, curFund - g.cost);
+                const targetLbl = g.targetApproverLabel || (g.targetApprover === 'father' ? 'Bố' : g.targetApprover === 'mother' ? 'Mẹ' : 'Bố hoặc Mẹ');
+                const canConfirm = canConfirmGift(me, g);
+                const myRoleLbl = getFamilyRoleLabel(me);
                 return `
                   <div class="gold-subcard rounded-xl p-2.5 space-y-2 border-[#C99A2E]/60">
                     <div class="flex items-start justify-between gap-2 text-xs">
                       <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5 mb-0.5">
+                          <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E5A926]/20 text-[#F3BC3E] border border-[#E5A926]/40">📩 Gửi: ${targetLbl}</span>
+                        </div>
                         <p class="font-bold text-[#F5F1E8]">🎁 ${g.giftName}</p>
                         <p class="text-[10px] text-[#9E9586]">${reqMember ? reqMember.name : ''} • ${g.time}${g.note ? ' • ' + g.note : ''}</p>
-                        <p class="text-[10px] ${enough ? 'text-emerald-400' : 'text-rose-400'}">Quỹ hiện tại: ${reqMember ? formatVND(reqMember.rewardFund) : '0đ'}</p>
+                        <p class="text-[10px] ${enough ? 'text-emerald-400' : 'text-rose-400'}">
+                          Quỹ hiện tại: ${formatVND(curFund)} ${enough ? `→ Còn ${formatVND(remainAfter)} sau khi trừ` : '(Không đủ quỹ)'}
+                        </p>
                       </div>
                       <span class="font-extrabold text-[#E5A926] shrink-0">${formatVND(g.cost)}</span>
                     </div>
-                    ${admin ? `
+                    ${canConfirm ? `
                       <div class="flex gap-2">
-                        <button data-gift-action="approve" data-gift-id="${g.id}" type="button" class="gift-action-btn flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">✓ Duyệt &amp; Trừ quỹ</button>
+                        <button data-gift-action="approve" data-gift-id="${g.id}" type="button" class="gift-action-btn flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">✓ ${myRoleLbl === 'Bố' || myRoleLbl === 'Mẹ' ? myRoleLbl + ' xác nhận' : 'Xác nhận'} &amp; Trừ quỹ</button>
                         <button data-gift-action="reject" data-gift-id="${g.id}" type="button" class="gift-action-btn px-3 py-1.5 rounded-lg bg-rose-950/80 border border-rose-600/70 text-rose-300 text-[11px] font-bold">Từ chối</button>
                       </div>
-                    ` : '<p class="text-[10px] text-amber-300">Đang chờ Quản trị viên duyệt đổi quà...</p>'}
+                    ` : `<p class="text-[10px] text-amber-300">⏳ Đang chờ <b>${targetLbl}</b> xác nhận (tiền chưa bị trừ)...</p>`}
                   </div>
                 `;
               }).join('')}
@@ -1527,8 +1704,11 @@
               ${historyGifts.slice(0, 5).map(g => {
                 const reqMember = roomData.members.find(x => x.id === g.memberId);
                 return `
-                  <div class="flex items-center justify-between text-[11px] bg-[#14120E] rounded-lg px-2.5 py-1.5">
-                    <span class="truncate pr-2 text-[#D7D0C2]">${g.status === 'approved' ? '✓' : '✕'} ${g.giftName} (${reqMember ? reqMember.name : ''})</span>
+                  <div class="flex items-center justify-between text-[11px] bg-[#14120E] rounded-lg px-2.5 py-1.5 gap-2">
+                    <div class="min-w-0">
+                      <p class="truncate text-[#D7D0C2]">${g.status === 'approved' ? '✓' : '✕'} ${g.giftName} (${reqMember ? reqMember.name : ''})</p>
+                      ${g.approvedBy ? `<p class="text-[9px] text-[#9E9586]">${g.status === 'approved' ? 'Đã xác nhận bởi' : 'Từ chối bởi'}: ${g.approvedBy}</p>` : ''}
+                    </div>
                     <span class="${g.status === 'approved' ? 'text-emerald-400' : 'text-rose-400'} font-bold shrink-0">${g.status === 'approved' ? '-' + formatVND(g.cost) : 'Từ chối'}</span>
                   </div>
                 `;
@@ -1602,13 +1782,23 @@
               ` : ''}
             </div>
             <div class="min-w-0">
-              <h2 class="text-sm font-extrabold text-[#F5F1E8] truncate">${selected.name}</h2>
-              <p class="text-[11px] text-[#9E9586]">${selected.role === 'admin' ? 'Quản trị viên' : 'Thành viên'} • SĐT: ${selected.phone}</p>
+              <div class="flex items-center gap-1.5">
+                <h2 class="text-sm font-extrabold text-[#F5F1E8] truncate">${selected.name}</h2>
+                ${(getMemberFamilyRole(selected) === 'father' || getMemberFamilyRole(selected) === 'mother') ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E5A926]/20 text-[#F3BC3E] border border-[#E5A926]/50">${getMemberFamilyRole(selected) === 'father' ? '👨 Bố' : '👩 Mẹ'}</span>` : ''}
+              </div>
+              <p class="text-[11px] text-[#9E9586]">${selected.role === 'admin' ? 'Quản trị viên' : (isParentApprover(selected) ? 'Phụ huynh (Duyệt quà)' : 'Thành viên')} • SĐT: ${selected.phone}</p>
               <p class="text-[11px] text-emerald-400 font-semibold">Quỹ thưởng: ${formatVND(selected.rewardFund)}</p>
             </div>
           </div>
 
           ${(admin || selected.id === me.id) ? `
+            <form id="renameMemberForm" class="gold-subcard rounded-xl p-3 space-y-2">
+              <label class="block text-xs font-bold text-[#E5A926]">Đổi tên hiển thị${selected.id === me.id ? ' của bạn' : ' thành viên'}</label>
+              <div class="flex gap-2">
+                <input name="displayName" type="text" required minlength="2" maxlength="40" value="${String(selected.name || '').replace(/"/g, '&quot;')}" placeholder="Nhập tên hiển thị mới..." class="flex-1 min-w-0 bg-[#13110D] border border-[#3A3122] rounded-xl px-3 py-2 text-xs text-[#F5F1E8] placeholder-[#7A7265]" />
+                <button type="submit" class="btn-gold px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0">Lưu tên</button>
+              </div>
+            </form>
             <div class="gold-subcard rounded-xl p-3 flex items-center justify-between gap-2">
               <span class="text-xs text-[#D7D0C2]">Đổi màu / tải ảnh đại diện</span>
               <div class="flex items-center gap-1.5">
@@ -1621,8 +1811,19 @@
           ` : ''}
 
           ${admin ? `
+            <div class="gold-subcard rounded-xl p-3 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-[#E5A926]">Vai trò gia đình &amp; Quyền xác nhận đổi quà</span>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-set-family-role="father" class="set-family-role-btn py-1.5 rounded-lg border text-[11px] font-bold ${getMemberFamilyRole(selected) === 'father' ? 'pill-active' : 'pill-idle'}">👨 Bố</button>
+                <button type="button" data-set-family-role="mother" class="set-family-role-btn py-1.5 rounded-lg border text-[11px] font-bold ${getMemberFamilyRole(selected) === 'mother' ? 'pill-active' : 'pill-idle'}">👩 Mẹ</button>
+                <button type="button" data-set-family-role="child" class="set-family-role-btn py-1.5 rounded-lg border text-[11px] font-bold ${getMemberFamilyRole(selected) === 'child' ? 'pill-active' : 'pill-idle'}">🧒 Con / TV</button>
+              </div>
+              <p class="text-[10px] text-[#9E9586]">Thành viên đặt vai trò <b>Bố</b> hoặc <b>Mẹ</b> đều có quyền xác nhận đề xuất đổi quà &amp; trừ quỹ.</p>
+            </div>
             <div class="gold-subcard rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
-              <span>Đã gắn ${selected.devices.length}/2 thiết bị</span>
+              <span>Đã gắn ${(selected.devices || []).length}/${selected.role === 'admin' ? 5 : 3} thiết bị</span>
               <button id="unbindDeviceBtn" type="button" class="btn-outline-gold px-3 py-1.5 rounded-xl text-xs font-semibold">Gỡ ràng buộc máy</button>
             </div>
           ` : ''}
@@ -1641,12 +1842,68 @@
 
       const createSharedTaskForm = document.getElementById('createSharedTaskForm');
       if (createSharedTaskForm) {
+        const syncSharedSchedulePreview = () => {
+          const dayKey = createSharedTaskForm.dataset.dayKey || 'today';
+          const customDateEl = createSharedTaskForm.elements.customDate;
+          const customTimeEl = createSharedTaskForm.elements.customTime;
+          const scheduleEl = createSharedTaskForm.elements.schedule;
+          scheduleEl.value = buildSharedScheduleLabel(dayKey, customDateEl ? customDateEl.value : todayISO(), customTimeEl ? customTimeEl.value : '19:30');
+        };
+        createSharedTaskForm.querySelectorAll('.shared-day-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const dk = btn.dataset.sharedDay;
+            createSharedTaskForm.dataset.dayKey = dk;
+            createSharedTaskForm.querySelectorAll('.shared-day-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+            const cdEl = createSharedTaskForm.elements.customDate;
+            if (cdEl) {
+              cdEl.classList.toggle('hidden', dk !== 'custom');
+              if (dk === 'custom') { try { cdEl.showPicker ? cdEl.showPicker() : cdEl.focus(); } catch (e) { cdEl.focus(); } }
+            }
+            syncSharedSchedulePreview();
+          });
+        });
+        createSharedTaskForm.querySelectorAll('.shared-time-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tm = btn.dataset.sharedTime;
+            if (createSharedTaskForm.elements.customTime) createSharedTaskForm.elements.customTime.value = tm;
+            createSharedTaskForm.querySelectorAll('.shared-time-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+            syncSharedSchedulePreview();
+          });
+        });
+        if (createSharedTaskForm.elements.customDate) {
+          createSharedTaskForm.elements.customDate.addEventListener('change', () => {
+            createSharedTaskForm.dataset.dayKey = 'custom';
+            syncSharedSchedulePreview();
+          });
+        }
+        if (createSharedTaskForm.elements.customTime) {
+          createSharedTaskForm.elements.customTime.addEventListener('change', () => {
+            const val = createSharedTaskForm.elements.customTime.value;
+            createSharedTaskForm.querySelectorAll('.shared-time-pill').forEach(b => {
+              const match = b.dataset.sharedTime === val;
+              b.classList.toggle('pill-active', match);
+              b.classList.toggle('pill-idle', !match);
+            });
+            syncSharedSchedulePreview();
+          });
+        }
         createSharedTaskForm.addEventListener('submit', async e => {
           e.preventDefault();
+          ensureRoomDataShape();
+          if (!Array.isArray(roomData.sharedTasks)) roomData.sharedTasks = [];
           const me = getCurrentMember();
+          if (!me) { showToast('Vui lòng đăng nhập lại!'); return; }
           const title = createSharedTaskForm.elements.title.value.trim();
-          const schedule = createSharedTaskForm.elements.schedule.value.trim();
+          const defSlot = getSmartDefaultSharedSlot();
+          const schedule = createSharedTaskForm.elements.schedule.value.trim() || buildSharedScheduleLabel(defSlot.dayKey, defSlot.dateISO, defSlot.time);
           const note = createSharedTaskForm.elements.note.value.trim();
+          if (!title) { showToast('Vui lòng nhập tên việc chung!'); return; }
           roomData.sharedTasks.unshift({
             id: 'st_' + Date.now(),
             title,
@@ -1708,6 +1965,15 @@
 
       const createGoalForm = document.getElementById('createGoalForm');
       if (createGoalForm) {
+        createGoalForm.querySelectorAll('.goal-deadline-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            createGoalForm.elements.deadline.value = btn.dataset.goalDeadline;
+            createGoalForm.querySelectorAll('.goal-deadline-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+          });
+        });
         createGoalForm.addEventListener('submit', async e => {
           e.preventDefault();
           const me = getCurrentMember();
@@ -1795,6 +2061,44 @@
 
       const createTaskForm = document.getElementById('createTaskForm');
       if (createTaskForm) {
+        createTaskForm.querySelectorAll('.task-day-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            createTaskForm.elements.dueDate.value = btn.dataset.taskDay;
+            createTaskForm.querySelectorAll('.task-day-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+          });
+        });
+        createTaskForm.querySelectorAll('.task-time-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            createTaskForm.elements.dueTime.value = btn.dataset.taskTime;
+            createTaskForm.querySelectorAll('.task-time-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+          });
+        });
+        if (createTaskForm.elements.dueDate) {
+          createTaskForm.elements.dueDate.addEventListener('change', () => {
+            const v = createTaskForm.elements.dueDate.value;
+            createTaskForm.querySelectorAll('.task-day-pill').forEach(b => {
+              const m = b.dataset.taskDay === v;
+              b.classList.toggle('pill-active', m);
+              b.classList.toggle('pill-idle', !m);
+            });
+          });
+        }
+        if (createTaskForm.elements.dueTime) {
+          createTaskForm.elements.dueTime.addEventListener('change', () => {
+            const v = createTaskForm.elements.dueTime.value;
+            createTaskForm.querySelectorAll('.task-time-pill').forEach(b => {
+              const m = b.dataset.taskTime === v;
+              b.classList.toggle('pill-active', m);
+              b.classList.toggle('pill-idle', !m);
+            });
+          });
+        }
         createTaskForm.addEventListener('submit', async e => {
           e.preventDefault();
           const me = getCurrentMember();
@@ -1978,14 +2282,78 @@
         });
       });
 
+      const jumpGiftBtn = document.getElementById('jumpToPendingGiftsBtn');
+      if (jumpGiftBtn) {
+        jumpGiftBtn.addEventListener('click', () => {
+          uiState.activeTab = 'finance';
+          renderApp();
+        });
+      }
+
+      document.querySelectorAll('.set-family-role-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const target = roomData.members.find(m => m.id === (uiState.selectedMemberId || session.memberId));
+          if (!target) return;
+          target.familyRole = btn.dataset.setFamilyRole;
+          const lbl = target.familyRole === 'father' ? 'Bố' : (target.familyRole === 'mother' ? 'Mẹ' : 'Thành viên');
+          addAudit(getCurrentMember().name, `Cập nhật vai trò gia đình của ${target.name} thành ${lbl}.`);
+          await pushRoomToSupabase();
+          showToast(`Đã đặt vai trò ${target.name} là ${lbl}!`);
+          renderApp();
+        });
+      });
+
+      const renameMemberForm = document.getElementById('renameMemberForm');
+      if (renameMemberForm) {
+        renameMemberForm.addEventListener('submit', async e => {
+          e.preventDefault();
+          const me = getCurrentMember();
+          const target = roomData.members.find(m => m.id === (uiState.selectedMemberId || (me && me.id)));
+          if (!target) return;
+          if (!isAdmin(me) && target.id !== me.id) {
+            showToast('Bạn chỉ có thể đổi tên hiển thị của chính mình.');
+            return;
+          }
+          const newName = renameMemberForm.elements.displayName.value.trim();
+          if (newName.length < 2) {
+            showToast('Tên hiển thị cần ít nhất 2 ký tự.');
+            return;
+          }
+          if (newName === target.name) {
+            showToast('Tên hiển thị chưa thay đổi.');
+            return;
+          }
+          const oldName = target.name;
+          target.name = newName;
+          addAudit(me.name, target.id === me.id
+            ? `Đổi tên hiển thị từ "${oldName}" thành "${newName}".`
+            : `Đổi tên hiển thị của "${oldName}" thành "${newName}".`);
+          await pushRoomToSupabase();
+          showToast(`Đã đổi tên hiển thị thành "${newName}"!`);
+          renderApp();
+        });
+      }
+
       const proposeGiftForm = document.getElementById('proposeGiftForm');
       if (proposeGiftForm) {
+        proposeGiftForm.querySelectorAll('.gift-target-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            proposeGiftForm.elements.targetApprover.value = btn.dataset.giftTarget;
+            proposeGiftForm.querySelectorAll('.gift-target-pill').forEach(b => {
+              b.classList.toggle('pill-active', b === btn);
+              b.classList.toggle('pill-idle', b !== btn);
+            });
+          });
+        });
         proposeGiftForm.addEventListener('submit', async e => {
           e.preventDefault();
+          ensureRoomDataShape();
           const me = getCurrentMember();
           const giftName = proposeGiftForm.elements.giftName.value.trim();
           const cost = parseInt(proposeGiftForm.elements.cost.value, 10) || 0;
           const note = proposeGiftForm.elements.note.value.trim();
+          const targetApprover = (proposeGiftForm.elements.targetApprover && proposeGiftForm.elements.targetApprover.value) || 'both';
+          const targetApproverLabel = targetApprover === 'father' ? 'Bố' : (targetApprover === 'mother' ? 'Mẹ' : 'Bố hoặc Mẹ');
           if (cost <= 0) { showToast('Giá trị quà cần lớn hơn 0đ.'); return; }
           if (cost > (me.rewardFund || 0)) {
             showToast(`Quỹ hiện có (${formatVND(me.rewardFund)}) chưa đủ để đổi món quà ${formatVND(cost)}.`);
@@ -1997,22 +2365,31 @@
             giftName,
             cost,
             note,
+            targetApprover,
+            targetApproverLabel,
             status: 'pending',
             time: `${todayISO()} • ${nowHM()}`
           });
-          addAudit(me.name, `Đề xuất đổi quà "${giftName}" (${formatVND(cost)}) từ quỹ cá nhân.`);
-          pushFamilyNotification('Đề xuất đổi quà mới', `${me.name} muốn đổi "${giftName}" (${formatVND(cost)}).`);
+          addAudit(me.name, `Gửi đề xuất đổi quà "${giftName}" (${formatVND(cost)}) đến ${targetApproverLabel} xác nhận.`);
+          pushFamilyNotification(`Đề xuất đổi quà gửi ${targetApproverLabel}`, `${me.name} muốn đổi "${giftName}" (${formatVND(cost)}). Chờ ${targetApproverLabel} xác nhận!`);
           await pushRoomToSupabase();
-          showToast('Đã gửi đề xuất đổi quà chờ Quản trị viên duyệt!');
+          showToast(`Đã gửi đề xuất đến ${targetApproverLabel} xác nhận! Tiền sẽ chỉ trừ khi được duyệt.`);
           renderApp();
         });
       }
 
       document.querySelectorAll('.gift-action-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
+          ensureRoomDataShape();
+          const me = getCurrentMember();
           const g = (roomData.giftRequests || []).find(x => x.id === btn.dataset.giftId);
           if (!g || g.status !== 'pending') return;
+          if (!canConfirmGift(me, g)) {
+            showToast('Chỉ Bố hoặc Mẹ mới có quyền xác nhận đề xuất đổi quà này.');
+            return;
+          }
           const reqMember = roomData.members.find(x => x.id === g.memberId);
+          const confirmerLabel = `${getFamilyRoleLabel(me)} (${me.name})`;
           if (btn.dataset.giftAction === 'approve') {
             if (!reqMember || (reqMember.rewardFund || 0) < g.cost) {
               showToast('Quỹ của thành viên hiện không đủ để trừ.');
@@ -2020,21 +2397,25 @@
             }
             reqMember.rewardFund -= g.cost;
             g.status = 'approved';
+            g.approvedBy = confirmerLabel;
+            g.approvedAt = `${todayISO()} • ${nowHM()}`;
             roomData.rewardLedger.unshift({
               id: 'rl_' + Date.now(),
               memberId: reqMember.id,
               time: `${todayISO()} • ${nowHM()}`,
-              taskTitle: `Đổi quà: ${g.giftName}`,
+              taskTitle: `Đổi quà: ${g.giftName} (${me.name} xác nhận)`,
               amount: -g.cost
             });
-            addAudit(getCurrentMember().name, `Duyệt đổi quà "${g.giftName}" (-${formatVND(g.cost)}) cho ${reqMember.name}.`);
-            pushFamilyNotification('Đã duyệt đổi quà!', `"${g.giftName}" của ${reqMember.name} đã được duyệt (-${formatVND(g.cost)}).`);
-            showToast(`✓ Đã duyệt đổi quà & trừ ${formatVND(g.cost)} từ quỹ ${reqMember.name}.`);
+            addAudit(me.name, `Xác nhận đổi quà "${g.giftName}" (-${formatVND(g.cost)}) cho ${reqMember.name}.`);
+            pushFamilyNotification('Bố/Mẹ đã xác nhận đổi quà!', `${me.name} xác nhận "${g.giftName}" cho ${reqMember.name} (-${formatVND(g.cost)} từ quỹ).`);
+            showToast(`✓ Đã xác nhận đổi quà & trừ ${formatVND(g.cost)} từ quỹ ${reqMember.name}.`);
           } else {
             g.status = 'rejected';
-            addAudit(getCurrentMember().name, `Từ chối đề xuất đổi quà "${g.giftName}" của ${reqMember ? reqMember.name : ''}.`);
-            pushFamilyNotification('Từ chối đổi quà', `Đề xuất "${g.giftName}" chưa được duyệt.`);
-            showToast('Đã từ chối yêu cầu đổi quà.');
+            g.approvedBy = confirmerLabel;
+            g.approvedAt = `${todayISO()} • ${nowHM()}`;
+            addAudit(me.name, `Từ chối đề xuất đổi quà "${g.giftName}" của ${reqMember ? reqMember.name : ''}.`);
+            pushFamilyNotification('Chưa duyệt đổi quà', `${me.name} chưa duyệt đề xuất "${g.giftName}" (quỹ không bị trừ).`);
+            showToast('Đã từ chối yêu cầu đổi quà (quỹ không bị trừ).');
           }
           await pushRoomToSupabase();
           renderApp();
@@ -2103,6 +2484,7 @@
     }
 
     function renderApp() {
+      ensureRoomDataShape();
       const me = getCurrentMember();
       if (!roomData || !me) {
         renderAuthView();
@@ -2160,6 +2542,7 @@
       const remote = await pullRoomFromSupabase(roomData.roomCode);
       if (remote) {
         roomData = remote;
+        ensureRoomDataShape();
         try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(roomData)); } catch (e) {}
         showToast('Đã đồng bộ dữ liệu mới nhất từ Supabase!');
         renderApp();
